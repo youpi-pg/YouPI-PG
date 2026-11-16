@@ -22,8 +22,12 @@ function runDev(t, { envFile, shellEnv = {} } = {}) {
     fs.copyFileSync(path.join(repoRoot, 'packages', name, 'package.json'), path.join(destination, 'package.json'));
   }
   fs.mkdirSync(path.join(root, 'node_modules', '@youpi'), { recursive: true });
-  fs.symlinkSync(path.join(root, 'packages', 'common'), path.join(root, 'node_modules', '@youpi', 'common'),
-    process.platform === 'win32' ? 'junction' : 'dir');
+  try {
+    fs.symlinkSync(path.join(root, 'packages', 'common'), path.join(root, 'node_modules', '@youpi', 'common'),
+      process.platform === 'win32' ? 'junction' : 'dir');
+  } catch {
+    fs.cpSync(path.join(root, 'packages', 'common'), path.join(root, 'node_modules', '@youpi', 'common'), { recursive: true });
+  }
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.copyFileSync(path.join(repoRoot, 'scripts', 'dev.js'), path.join(root, 'scripts', 'dev.js'));
   fs.mkdirSync(path.join(root, 'apps', 'control-center', 'src'), { recursive: true });

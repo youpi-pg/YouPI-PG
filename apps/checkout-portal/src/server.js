@@ -221,15 +221,17 @@ export class CheckoutServer {
   renderHtml(paymentId, state) {
     let html = this.loadTemplateWithPartials();
 
-    const appName = state?.branding?.appName || (process.env.DEFAULT_APP_NAME || '').trim() || 'YouPI PG';
-    const primaryColor = state?.branding?.primaryColor || (process.env.DEFAULT_PRIMARY_COLOR || '').trim() || '#0b63e5';
+    const appName = state?.branding?.appName || (process.env.DEFAULT_APP_NAME || '').trim() || 'Fekopi';
+    const primaryColor = state?.branding?.primaryColor || (process.env.DEFAULT_PRIMARY_COLOR || '').trim() || '#6366f1';
     const merchantName = state?.merchantName || 'Merchant Checkout';
     const orderId = state?.orderId || '';
     const logoUrl = state?.branding?.logoUrl || (process.env.DEFAULT_LOGO_URL || '').trim() || '';
     const sidebarNotice = state?.branding?.sidebarNotice || 'Fast & Secure 256-Bit Encrypted Payments';
     const counterInstructions = state?.branding?.counterInstructions || 'Please visit the billing counter and present this screen to the cashier.';
     const footerGuarantee = state?.branding?.footerGuarantee || (process.env.DEFAULT_FOOTER_GUARANTEE || '').trim() || `Secured by ${appName} & 256-Bit Bank Encryption`;
-    const trustBadgeText = state?.branding?.trustBadgeText || (process.env.DEFAULT_TRUST_BADGE_TEXT || '').trim() || `${appName} Verified Business`;
+    const defaultBadge = (process.env.DEFAULT_TRUST_BADGE_TEXT || '').trim();
+    const trustBadgeText = state?.branding?.trustBadgeText ||
+      (defaultBadge && (!process.env.DEFAULT_APP_NAME || defaultBadge.toLowerCase().includes((process.env.DEFAULT_APP_NAME || '').toLowerCase())) ? defaultBadge : `${appName} Verified Business`);
     const vpa = state?.payeeVpa || state?.vpa || 'merchant@upi';
 
     // In production and localhost, use relative '' so browser requests hit the checkout portal /api proxy
@@ -298,9 +300,24 @@ export class CheckoutServer {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
 
+      // Handle CORS preflight for all endpoints on checkout portal
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': req.headers.origin || '*',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Merchant-Id, X-Merchant-Key, X-Client-Checkout, X-Fekopi-Client, X-Device-Id, X-Device-Token, X-Device-Signature, X-Device-Payload, X-Customer-Token, X-Timestamp, X-Signature',
+          'Access-Control-Allow-Credentials': 'true'
+        });
+        res.end();
+        return;
+      }
+
       // Health
       if (pathname === '/health') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        });
         res.end(JSON.stringify({ status: 'UP', service: 'checkout-portal' }));
         return;
       }
@@ -327,13 +344,25 @@ export class CheckoutServer {
             'x-forwarded-proto': req.headers['x-forwarded-proto'] || 'https'
           }
         }, (proxyRes) => {
-          res.writeHead(proxyRes.statusCode, proxyRes.headers);
+          const respHeaders = { ...proxyRes.headers };
+          // Remove any incoming CORS headers from proxy response to avoid duplicate values
+          delete respHeaders['access-control-allow-origin'];
+          delete respHeaders['Access-Control-Allow-Origin'];
+          delete respHeaders['access-control-allow-credentials'];
+          delete respHeaders['Access-Control-Allow-Credentials'];
+          respHeaders['Access-Control-Allow-Origin'] = req.headers.origin || '*';
+          respHeaders['Access-Control-Allow-Credentials'] = 'true';
+          respHeaders['Vary'] = 'Origin';
+          res.writeHead(proxyRes.statusCode, respHeaders);
           proxyRes.pipe(res);
         });
 
         proxyReq.on('error', (err) => {
           if (!res.headersSent) {
-            res.writeHead(502, { 'Content-Type': 'application/json' });
+            res.writeHead(502, {
+              'Content-Type': 'application/json',
+              'Access-Control-Allow-Origin': req.headers.origin || '*'
+            });
             res.end(JSON.stringify({ error: 'Gateway API unavailable', details: err.message }));
           }
         });
@@ -342,12 +371,17 @@ export class CheckoutServer {
         return;
       }
 
-      // Official SDK script: GET /youpi.js or /sdk/youpi-checkout.js
-      if (pathname === '/youpi.js' || pathname === '/sdk/youpi.js' || pathname === '/sdk/youpi-checkout.js') {
+      // Official Fekopi SDK script: GET /fekopi.js, /sdk/fekopi.js, or /youpi.js
+      if (pathname === '/fekopi.js' || pathname === '/sdk/fekopi.js' || pathname === '/sdk/fekopi-checkout.js' ||
+          pathname === '/youpi.js' || pathname === '/sdk/youpi.js' || pathname === '/sdk/youpi-checkout.js') {
         try {
-          const resolvedSdkPath = fs.existsSync(path.join(__dirname, 'sdk', 'youpi.js'))
-            ? path.join(__dirname, 'sdk', 'youpi.js')
-            : this.sdkScriptPath;
+          const isFekopi = pathname.includes('fekopi');
+          let resolvedSdkPath = isFekopi ? path.join(__dirname, 'sdk', 'fekopi.js') : path.join(__dirname, 'sdk', 'youpi.js');
+          if (!fs.existsSync(resolvedSdkPath)) {
+            resolvedSdkPath = fs.existsSync(path.join(__dirname, 'sdk', 'fekopi.js'))
+              ? path.join(__dirname, 'sdk', 'fekopi.js')
+              : this.sdkScriptPath;
+          }
           const sdkContent = fs.readFileSync(resolvedSdkPath, 'utf8');
           res.writeHead(200, {
             'Content-Type': 'application/javascript; charset=utf-8',
@@ -508,8 +542,24 @@ export class CheckoutServer {
         return;
       }
 
-      // QR SVG: GET /checkout/:id/qr.svg (Direct from merchant receiving account)
-      const qrMatch = pathname.match(/^\/checkout\/([^/]+)\/qr\.svg$/);
+      // Direct Payment Link generator / Customer Pay Form: GET /pay
+      if (pathname === '/pay') {
+        const payHtmlPath = path.join(__dirname, 'views', 'pay.html');
+        if (fs.existsSync(payHtmlPath)) {
+          const content = fs.readFileSync(payHtmlPath, 'utf8');
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            'Access-Control-Allow-Origin': '*',
+            ...BASE_SECURITY_HEADERS
+          });
+          res.end(content);
+          return;
+        }
+      }
+
+      // QR SVG: GET /checkout/:id/qr.svg or /pay/:id/qr.svg
+      const qrMatch = pathname.match(/^\/(?:checkout|pay)\/([^/]+)\/qr\.svg$/);
       if (qrMatch) {
         const paymentId = qrMatch[1];
         const state = await this.fetchPaymentState(paymentId);
@@ -528,8 +578,8 @@ export class CheckoutServer {
         return;
       }
 
-      // Checkout Page: GET /checkout/:id
-      const checkoutMatch = pathname.match(/^\/checkout\/([^/]+)$/);
+      // Checkout Page: GET /checkout/:id or /pay/:id
+      const checkoutMatch = pathname.match(/^\/(?:checkout|pay)\/([^/]+)$/);
       if (checkoutMatch) {
         const paymentId = checkoutMatch[1];
         const state = await this.fetchPaymentState(paymentId);
