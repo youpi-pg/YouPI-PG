@@ -484,6 +484,22 @@ YOUPI PG confirms payments without expensive commercial banking APIs using a tri
 
 ---
 
+## ⚠️ Rotate Previously Hardcoded Secrets
+
+Earlier versions of this repo had default secrets written into the source code. They are still in git history, so treat them as public:
+
+- An `ANDROID_ENROLLMENT_SECRET` fallback value and two fixed pairing tokens (`pair_<merchant-id prefix>` and a static token) that let any device pair without the real secret.
+- A `COIN_STORE_WEBHOOK_SECRET` fallback value for the demo store webhooks.
+- Example values for `ENCRYPTION_MASTER_KEY`, `JWT_SECRET` and `INITIAL_ADMIN_PASSWORD` in `.env.example`.
+
+Before deploying:
+
+1. Generate fresh values (`openssl rand -hex 32`) for every secret in `.env.example` and set them in your server environment. With `NODE_ENV=production` the services refuse to start when a required secret is missing.
+2. If any running install ever used the old defaults, rotate them now: re-pair Android observers after changing `ANDROID_ENROLLMENT_SECRET`, and update each merchant's webhook secret in the admin.
+3. Never commit `.env`; it is git-ignored, and only `.env.example` (placeholders) belongs in the repo.
+
+---
+
 ## 🔒 Security & Reliability Architecture
 
 - **64-Bit Integer Minor Units (Paise):** Financial values are strictly represented as integers (`49900` paise = ₹499.00). Floating-point rounding drift is mathematically impossible.

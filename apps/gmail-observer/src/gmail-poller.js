@@ -1,5 +1,11 @@
 import { PaymentObserverClient } from '@youpi/observer-sdk';
+import { signAdminSession } from '@youpi/common';
 import { BankEmailParser } from './parser.js';
+
+/** Payment API admin routes need a session; this service signs one with the shared JWT_SECRET. */
+export function paymentApiAuthHeaders() {
+  return { Authorization: `Bearer ${signAdminSession('service:gmail-observer')}` };
+}
 
 function extractBodyFromGmailPayload(payload) {
   if (!payload) return '';
@@ -68,7 +74,7 @@ export class GmailPoller {
 
   async fetchCredentialsFromPaymentApi() {
     try {
-      const res = await fetch(`${this.apiBaseUrl}/api/v1/admin/gmail/credentials`);
+      const res = await fetch(`${this.apiBaseUrl}/api/v1/admin/gmail/credentials`, { headers: paymentApiAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const conf = data.gmailConfig || data;

@@ -1,5 +1,6 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { Database } from '@youpi/db';
 import { startServer as startPaymentApi } from '../../../apps/payment-api/src/index.js';
 import { AndroidObserverDriver } from '../driver.js';
@@ -11,6 +12,7 @@ describe('Android Payment Observer Integration Tests', () => {
   let testDb;
 
   before(async () => {
+    process.env.ANDROID_ENROLLMENT_SECRET ||= crypto.randomBytes(32).toString('hex');
     testDb = new Database({ inMemory: true });
     apiInstance = await startPaymentApi(6217, testDb);
     driver = new AndroidObserverDriver({
@@ -33,8 +35,14 @@ describe('Android Payment Observer Integration Tests', () => {
     );
   });
 
+  test('rejects guessable pairing tokens that used to bypass the enrollment secret', async () => {
+    for (const token of ['pair_00000000', 'youpi_sms_pair_token_secure']) {
+      await assert.rejects(() => driver.pair(token), /Device pairing failed/);
+    }
+  });
+
   test('successfully pairs Android device with valid enrollment token', async () => {
-    const enrollmentSecret = process.env.ANDROID_ENROLLMENT_SECRET || 'android_pairing_enrollment_secret_key_32_chars';
+    const enrollmentSecret = process.env.ANDROID_ENROLLMENT_SECRET;
     const pairResult = await driver.pair(enrollmentSecret);
 
     assert.ok(pairResult.paired);

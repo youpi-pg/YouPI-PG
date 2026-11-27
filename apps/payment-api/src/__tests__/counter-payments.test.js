@@ -1,4 +1,5 @@
 import { test, describe, before, after } from 'node:test';
+import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database } from '@youpi/db';
@@ -26,7 +27,7 @@ describe('Phase 15: Counter Payments (Cash & Card at Counter)', () => {
       const url = new URL(path, baseUrl);
       const req = http.request(url, {
         method: options.method || 'GET',
-        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+        headers: { 'Content-Type': 'application/json', ...(String(path).includes('/api/v1/admin/') ? { Authorization: `Bearer ${signAdminSession('test')}` } : {}), ...(options.headers || {}) }
       }, res => {
         let data = '';
         res.on('data', chunk => { data += chunk; });

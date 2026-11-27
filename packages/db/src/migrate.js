@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import { requireSecret } from '@youpi/common';
 import { getDatabase } from './database.js';
 import { MerchantRepository } from './repositories/merchant.repository.js';
 import { ReceivingAccountRepository } from './repositories/receiving-account.repository.js';
@@ -117,7 +118,7 @@ export function runMigrations(targetDb) {
       contactEmail: 'merchant@youpi.local',
       contactPhone: '9876543210',
       webhookUrl: process.env.COIN_STORE_WEBHOOK_URL || 'http://localhost:5000/api/webhook',
-      webhookSecret: process.env.COIN_STORE_WEBHOOK_SECRET || 'merchant_webhook_secret_for_wallet_store',
+      webhookSecret: requireSecret('COIN_STORE_WEBHOOK_SECRET'),
       branding: {
         appName: 'YOUPI PG',
         primaryColor: '#2563eb',
@@ -129,7 +130,7 @@ export function runMigrations(targetDb) {
     if (!defaultMerchant.webhookSecret) {
       merchantRepo.update(defaultMerchant.id, {
         webhookUrl: 'http://localhost:5000/api/webhook',
-        webhookSecret: 'merchant_webhook_secret_for_wallet_store'
+        webhookSecret: requireSecret('COIN_STORE_WEBHOOK_SECRET')
       });
     }
   }

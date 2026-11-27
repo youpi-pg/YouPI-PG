@@ -5,11 +5,8 @@ node_modules/
 
 # Environment and Secrets
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production
-.env.production.local
+.env.*
+!.env.example
 
 # Databases and Local State
 data/*.sqlite*
@@ -48,3 +45,6 @@ Thumbs.db
 !packages/**
 !docs/**
 !assets/**
+
+# TypeScript build cache
+*.tsbuildinfo

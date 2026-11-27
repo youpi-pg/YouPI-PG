@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPaymentApp } from '../index.js';
 import { Database } from '@youpi/db';
+import { signAdminSession } from '@youpi/common';
+
+const adminHeaders = () => ({ Authorization: `Bearer ${signAdminSession('test')}` });
 
 test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite', async (t) => {
   const customDb = new Database({ inMemory: true });
@@ -149,7 +152,7 @@ test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite',
   });
 
   await t.test('9. Merchant WhatsApp status API responds with BerryProtocol metadata', async () => {
-    const res = await fetch(`${apiBase}/api/v1/admin/whatsapp/status`);
+    const res = await fetch(`${apiBase}/api/v1/admin/whatsapp/status`, { headers: adminHeaders() });
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.success, true);
@@ -160,7 +163,7 @@ test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite',
   await t.test('10. Merchant WhatsApp reconnect API triggers pairing QR code generation', async () => {
     const res = await fetch(`${apiBase}/api/v1/admin/whatsapp/reconnect`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
+      headers: { ...adminHeaders(), 'Content-Type': 'application/json' }
     });
     assert.equal(res.status, 200);
     const data = await res.json();
@@ -171,7 +174,7 @@ test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite',
   await t.test('11. Merchant WhatsApp pairing-code API accepts phone and returns 8-digit code', async () => {
     const res = await fetch(`${apiBase}/api/v1/admin/whatsapp/pairing-code`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ phoneNumber: '918796266491' })
     });
     assert.equal(res.status, 200);
@@ -183,7 +186,7 @@ test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite',
   await t.test('12. Merchant WhatsApp disconnect API safely clears session', async () => {
     const res = await fetch(`${apiBase}/api/v1/admin/whatsapp/disconnect`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
+      headers: { ...adminHeaders(), 'Content-Type': 'application/json' }
     });
     assert.equal(res.status, 200);
     const data = await res.json();

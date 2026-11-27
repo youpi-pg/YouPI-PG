@@ -130,3 +130,66 @@ export function verifyPassword(password, storedHash) {
   const checkHash = crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
   return crypto.timingSafeEqual(Buffer.from(checkHash, 'hex'), Buffer.from(originalHash, 'hex'));
 }
+
+const generatedDevSecrets = new Map();
+
+/**
+ * Reads a secret from the environment. Production refuses to start without it;
+ * elsewhere a random per-process value is used, so no default secret lives in source.
+ * @param {string} name
+ * @returns {string}
+ */
+export function requireSecret(name) {
+  const value = process.env[name];
+  if (value) return value;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`Missing required secret: set ${name} in the environment.`);
+  }
+  if (!generatedDevSecrets.has(name)) {
+    generatedDevSecrets.set(name, crypto.randomBytes(32).toString('hex'));
+    console.warn(`[youpi] ${name} is not set; using a random value for this process only.`);
+  }
+  return generatedDevSecrets.get(name);
+}
+
+export const ADMIN_SESSION_COOKIE = 'youpi_admin';
+export const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Signs a stateless admin session token: base64url(claims).hmac, keyed by JWT_SECRET.
+ * shortcut: no server-side revocation; logout only clears the cookie. Rotate JWT_SECRET to kill all sessions.
+ * @param {string} subject
+ * @param {number} [ttlMs]
+ * @returns {string}
+ */
+export function signAdminSession(subject, ttlMs = ADMIN_SESSION_TTL_MS) {
+  const payload = Buffer.from(JSON.stringify({ sub: subject, exp: Date.now() + ttlMs })).toString('base64url');
+  return `${payload}.${generateHmac(payload, requireSecret('JWT_SECRET'))}`;
+}
+
+/**
+ * @param {string} token
+ * @returns {{ sub: string, exp: number } | null} claims when the signature is valid and not expired
+ */
+export function verifyAdminSession(token) {
+  if (typeof token !== 'string') return null;
+  const [payload, signature] = token.split('.');
+  if (!payload || !signature || !verifyHmac(payload, requireSecret('JWT_SECRET'), signature)) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return typeof claims.exp === 'number' && claims.exp > Date.now() ? claims : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads the admin session from `Authorization: Bearer <token>` or the session cookie.
+ * @param {Record<string, string | string[] | undefined>} headers
+ */
+export function readAdminSession(headers = {}) {
+  const auth = String(headers.authorization || '');
+  if (auth.startsWith('Bearer ')) return verifyAdminSession(auth.slice(7));
+  const match = String(headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${ADMIN_SESSION_COOKIE}=([^;]+)`));
+  return match ? verifyAdminSession(match[1]) : null;
+}

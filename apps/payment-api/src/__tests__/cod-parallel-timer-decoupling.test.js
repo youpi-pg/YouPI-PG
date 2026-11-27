@@ -1,4 +1,5 @@
 import { test, describe, before, after } from 'node:test';
+import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database } from '@youpi/db';
@@ -60,7 +61,7 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
           method: options.method || 'GET',
           headers: {
             'Content-Type': 'application/json',
-            ...(options.headers || {})
+            ...(String(path).includes('/api/v1/admin/') ? { Authorization: `Bearer ${signAdminSession('test')}` } : {}), ...(options.headers || {})
           }
         },
         res => {

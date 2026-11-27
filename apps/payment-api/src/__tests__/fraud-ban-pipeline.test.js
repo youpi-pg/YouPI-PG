@@ -1,4 +1,5 @@
 import { test, describe, before, after } from 'node:test';
+import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database, CustomerRepository, PaymentSessionRepository, MerchantRepository, AuditLogRepository, ObservationRepository } from '@youpi/db';
@@ -54,7 +55,7 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
         headers: {
           'Content-Type': 'application/json',
           'x-merchant-id': merchantId,
-          ...(options.headers || {})
+          ...(String(path).includes('/api/v1/admin/') ? { Authorization: `Bearer ${signAdminSession('test')}` } : {}), ...(options.headers || {})
         }
       }, res => {
         let data = '';

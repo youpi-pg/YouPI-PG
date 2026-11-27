@@ -4,6 +4,9 @@ import crypto from 'node:crypto';
 import { Database } from '@youpi/db';
 import { PaymentStatus, PaymentMethod } from '@youpi/common';
 import { startServer } from '../index.js';
+import { signAdminSession } from '@youpi/common';
+
+const adminHeaders = () => ({ Authorization: `Bearer ${signAdminSession('test')}` });
 
 describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', () => {
   let apiInstance;
@@ -52,7 +55,8 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
     apiInstance.app.context.queueEngine.enqueueOrActivate(sQ2.id, receivingAccountId);
 
     const clearRes = await fetch(`${baseUrl}/api/v1/admin/queue/clear`, {
-      method: 'POST'
+      method: 'POST',
+      headers: adminHeaders()
     });
     assert.equal(clearRes.status, 200);
     const clearData = await clearRes.json();
@@ -124,7 +128,7 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
 
   test('Android SMS Gateway pairs via QR, sends HMAC-signed bank SMS and completes payment', async () => {
     // 1. Get pairing QR from admin
-    const qrRes = await fetch(`${baseUrl}/api/v1/admin/sms-gateway/pair-qr`);
+    const qrRes = await fetch(`${baseUrl}/api/v1/admin/sms-gateway/pair-qr`, { headers: adminHeaders() });
     assert.equal(qrRes.status, 200);
     const qrData = await qrRes.json();
     assert.ok(qrData.enrollmentToken);
@@ -216,7 +220,7 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
   test('Gmail credentials can be saved and connection tested via Admin API', async () => {
     const saveRes = await fetch(`${baseUrl}/api/v1/admin/gmail/credentials`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         clientId: 'test-client-id.apps.googleusercontent.com',
         clientSecret: 'test-secret',
@@ -228,7 +232,7 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
     assert.equal(saveData.success, true);
     assert.equal(saveData.status, 'CONFIGURED');
 
-    const getRes = await fetch(`${baseUrl}/api/v1/admin/gmail/credentials`);
+    const getRes = await fetch(`${baseUrl}/api/v1/admin/gmail/credentials`, { headers: adminHeaders() });
     assert.equal(getRes.status, 200);
     const getData = await getRes.json();
     assert.equal(getData.gmailConfig.clientId, 'test-client-id.apps.googleusercontent.com');
@@ -236,7 +240,7 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
     // Test connection endpoint
     const testRes = await fetch(`${baseUrl}/api/v1/admin/gmail/test`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         refreshToken: 'mock_token'
       })
@@ -245,7 +249,7 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
   });
 
   test('Downloads standalone Android APK binary from Payment API', async () => {
-    const res = await fetch(`${baseUrl}/api/v1/admin/sms-gateway/download-apk`);
+    const res = await fetch(`${baseUrl}/api/v1/admin/sms-gateway/download-apk`, { headers: adminHeaders() });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'application/vnd.android.package-archive');
     const buf = await res.arrayBuffer();

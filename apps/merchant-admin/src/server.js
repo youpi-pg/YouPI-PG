@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDatabase, MerchantRepository, SupportTicketRepository } from '@youpi/db';
+import { readAdminSession } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,7 +44,6 @@ export class AdminServer {
     // This completely eliminates CORS errors, tunnel downtime 530s, and cross-origin failures.
     const clientApiBase = '';
     html = html.replaceAll('{{API_BASE_URL}}', clientApiBase);
-    html = html.replaceAll('{{ANDROID_ENROLLMENT_SECRET}}', process.env.ANDROID_ENROLLMENT_SECRET || 'android_pairing_enrollment_secret_key_32_chars');
     return html;
   }
 
@@ -52,12 +52,9 @@ export class AdminServer {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
 
+      // The dashboard calls its own origin only, so no CORS headers are sent.
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-        });
+        res.writeHead(204);
         res.end();
         return;
       }
@@ -69,16 +66,21 @@ export class AdminServer {
         return;
       }
 
+      // Routes served by merchant-admin itself need the session that payment-api's /api/v1/admin/login sets.
+      const isOwnAdminRoute = pathname === '/api/admin/tickets' || pathname.startsWith('/api/services') || pathname === '/api/logs/stream';
+      if (isOwnAdminRoute && !readAdminSession(req.headers)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Admin login required' }));
+        return;
+      }
+
       // Admin Tickets API: GET /api/admin/tickets
       if (pathname === '/api/admin/tickets') {
         const merchants = this.merchantRepo.findAll();
         const mId = merchants[0]?.id || '00000000-0000-0000-0000-000000000001';
         const tickets = this.ticketRepo.findTicketsByMerchant(mId);
 
-        res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*'
-        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(tickets));
         return;
       }

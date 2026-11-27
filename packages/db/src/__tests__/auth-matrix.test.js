@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database, runMigrations } from '../index.js';
@@ -540,7 +541,7 @@ test('Full 53-Point Customer Identity, Authentication & Payment Invariant Matrix
     assert.ok(whResult.deliveryId);
 
     // 51. Merchant dashboard works
-    const dashSettings = await httpReq('GET', `${apiBase}/api/v1/admin/merchant-settings?merchantId=${merchant.id}`);
+    const dashSettings = await httpReq('GET', `${apiBase}/api/v1/admin/merchant-settings?merchantId=${merchant.id}`, null, { Authorization: `Bearer ${signAdminSession('test')}` });
     assert.equal(dashSettings.status, 200);
     assert.equal(dashSettings.body.businessName, 'Nova Commerce Ltd');
 

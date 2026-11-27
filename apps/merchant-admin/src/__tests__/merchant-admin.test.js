@@ -2,6 +2,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database } from '@youpi/db';
+import { signAdminSession, ADMIN_SESSION_COOKIE } from '@youpi/common';
 import { startAdminServer } from '../index.js';
 
 describe('Merchant Admin Integration Tests', () => {
@@ -20,9 +21,9 @@ describe('Merchant Admin Integration Tests', () => {
     testDb.close();
   });
 
-  function get(path) {
+  function get(path, headers = {}) {
     return new Promise((resolve, reject) => {
-      http.get(`${baseUrl}${path}`, res => {
+      http.get(`${baseUrl}${path}`, { headers }, res => {
         let data = '';
         res.on('data', chunk => { data += chunk; });
         res.on('end', () => {
@@ -54,8 +55,18 @@ describe('Merchant Admin Integration Tests', () => {
     assert.ok(res.text.includes('Gmail Direct API'));
   });
 
-  test('GET /api/admin/tickets returns tickets array', async () => {
-    const res = await get('/api/admin/tickets');
+  test('admin routes served by merchant-admin return 401 without a session', async () => {
+    for (const path of ['/api/admin/tickets', '/api/services', '/api/logs/stream']) {
+      const res = await get(path);
+      assert.equal(res.status, 401, path);
+      assert.equal(res.headers['access-control-allow-origin'], undefined);
+    }
+    const forged = await get('/api/admin/tickets', { cookie: `${ADMIN_SESSION_COOKIE}=forged.${'0'.repeat(64)}` });
+    assert.equal(forged.status, 401);
+  });
+
+  test('GET /api/admin/tickets returns tickets array with a session cookie', async () => {
+    const res = await get('/api/admin/tickets', { cookie: `${ADMIN_SESSION_COOKIE}=${signAdminSession('admin@test.local')}` });
     assert.equal(res.status, 200);
     const json = JSON.parse(res.text);
     assert.ok(Array.isArray(json));

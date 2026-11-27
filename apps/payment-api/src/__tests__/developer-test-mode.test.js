@@ -1,4 +1,5 @@
 import { test, describe, before, after } from 'node:test';
+import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database, CustomerRepository, PaymentSessionRepository, MerchantRepository } from '@youpi/db';
@@ -38,7 +39,7 @@ describe('Section 12: Developer Test Mode Acceptance Tests (All 29 Points)', () 
         headers: {
           'Content-Type': 'application/json',
           'x-merchant-id': merchantId,
-          ...(options.headers || {})
+          ...(String(path).includes('/api/v1/admin/') ? { Authorization: `Bearer ${signAdminSession('test')}` } : {}), ...(options.headers || {})
         }
       }, res => {
         let data = '';

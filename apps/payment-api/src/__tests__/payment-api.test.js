@@ -1,4 +1,5 @@
 import { test, describe, before, after } from 'node:test';
+import { signAdminSession, ADMIN_SESSION_COOKIE } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database } from '@youpi/db';
@@ -11,6 +12,8 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
   let testDb;
 
   before(async () => {
+    process.env.INITIAL_ADMIN_EMAIL = 'admin@test.local';
+    process.env.INITIAL_ADMIN_PASSWORD = 'correct horse battery';
     testDb = new Database({ inMemory: true });
     // Use an ephemeral random port (e.g. 0 or high port 6199) to prevent collisions
     serverInstance = await startServer(6199, testDb);
@@ -27,7 +30,7 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
       const url = new URL(path, baseUrl);
       const reqOpts = {
         method: options.method || 'GET',
-        headers: options.headers || {}
+        headers: { ...(String(path).includes('/api/v1/admin/') ? { authorization: `Bearer ${signAdminSession('test')}` } : {}), ...options.headers }
       };
 
       const req = http.request(url, reqOpts, res => {
@@ -791,5 +794,76 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
     } finally {
       await new Promise(cb => mockReceiver.close(cb));
     }
+  });
+
+  describe('Admin authentication', () => {
+    const anonymous = { authorization: '' };
+    const protectedRoutes = [
+      ['GET', '/api/v1/admin/all-settings'],
+      ['GET', '/api/v1/admin/merchant-settings'],
+      ['GET', '/api/v1/admin/sms-gateway/pair-qr'],
+      ['GET', '/api/v1/admin/stream'],
+      ['GET', '/api/v1/admin/session'],
+      ['POST', '/api/v1/admin/upi-accounts'],
+      ['POST', '/api/v1/admin/merchant-settings'],
+      ['DELETE', '/api/v1/admin/sms-gateway/devices/any']
+    ];
+
+    for (const [method, path] of protectedRoutes) {
+      test(`${method} ${path} returns 401 without a session and sends no wildcard CORS`, async () => {
+        const res = await request(path, { method, headers: anonymous });
+        assert.equal(res.status, 401);
+        assert.equal(res.headers['access-control-allow-origin'], undefined);
+      });
+    }
+
+    test('forged, expired and tampered tokens are rejected', async () => {
+      const valid = signAdminSession('admin@test.local');
+      const [payload, sig] = valid.split('.');
+      const forgedPayload = Buffer.from(JSON.stringify({ sub: 'evil', exp: Date.now() + 60000 })).toString('base64url');
+      const badTokens = [
+        signAdminSession('admin@test.local', -1000),
+        `${forgedPayload}.${sig}`,
+        `${payload}.${'0'.repeat(64)}`,
+        'not-a-token'
+      ];
+      for (const token of badTokens) {
+        const viaBearer = await request('/api/v1/admin/all-settings', { headers: { authorization: `Bearer ${token}` } });
+        assert.equal(viaBearer.status, 401);
+        const viaCookie = await request('/api/v1/admin/all-settings', { headers: { ...anonymous, cookie: `${ADMIN_SESSION_COOKIE}=${token}` } });
+        assert.equal(viaCookie.status, 401);
+      }
+    });
+
+    test('login rejects a wrong password or email', async () => {
+      const wrongPassword = await request('/api/v1/admin/login', { method: 'POST', headers: anonymous, body: { email: 'admin@test.local', password: 'nope' } });
+      assert.equal(wrongPassword.status, 401);
+      assert.equal(wrongPassword.headers['set-cookie'], undefined);
+      const wrongEmail = await request('/api/v1/admin/login', { method: 'POST', headers: anonymous, body: { email: 'other@test.local', password: 'correct horse battery' } });
+      assert.equal(wrongEmail.status, 401);
+    });
+
+    test('login sets an HttpOnly session cookie that unlocks admin routes; logout clears it', async () => {
+      const login = await request('/api/v1/admin/login', { method: 'POST', headers: anonymous, body: { email: 'Admin@Test.local', password: 'correct horse battery' } });
+      assert.equal(login.status, 200);
+      const setCookie = login.headers['set-cookie'][0];
+      assert.match(setCookie, new RegExp(`^${ADMIN_SESSION_COOKIE}=[^;]+; HttpOnly; SameSite=Lax; Path=/`));
+      const cookie = setCookie.split(';')[0];
+
+      const session = await request('/api/v1/admin/session', { headers: { ...anonymous, cookie } });
+      assert.equal(session.status, 200);
+      assert.equal(session.body.email, 'admin@test.local');
+      const settings = await request('/api/v1/admin/all-settings', { headers: { ...anonymous, cookie } });
+      assert.equal(settings.status, 200);
+
+      const logout = await request('/api/v1/admin/logout', { method: 'POST', headers: { ...anonymous, cookie } });
+      assert.equal(logout.status, 200);
+      assert.match(logout.headers['set-cookie'][0], /Max-Age=0/);
+    });
+
+    test('public routes keep wildcard CORS', async () => {
+      const res = await request('/health', { headers: anonymous });
+      assert.equal(res.headers['access-control-allow-origin'], '*');
+    });
   });
 });

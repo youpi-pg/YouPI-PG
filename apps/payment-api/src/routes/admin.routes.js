@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { HttpServer } from '../server.js';
-import { PaymentStatus, PaymentMethod, SellingMode, AuditActorType, isValidVpa, toRupeesString, deriveCloudflareRoutes, resolveRuntimeUrls } from '@youpi/common';
+import { PaymentStatus, PaymentMethod, SellingMode, AuditActorType, isValidVpa, toRupeesString, deriveCloudflareRoutes, resolveRuntimeUrls, hashPassword, verifyPassword, signAdminSession, ADMIN_SESSION_COOKIE, ADMIN_SESSION_TTL_MS } from '@youpi/common';
 import { PaymentVerificationPipeline } from '@youpi/core';
 import { globalTunnelManager } from '../services/tunnel-manager.js';
 import { formatQrDataUrl } from '../services/whatsapp-berry.service.js';
@@ -81,6 +81,64 @@ function resolveSellingModeAndMethods(body, currentBranding = {}) {
   };
 }
 
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+
+function sessionCookie(req, value, maxAgeSeconds) {
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  return `${ADMIN_SESSION_COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
+}
+
+/**
+ * Admin login from INITIAL_ADMIN_EMAIL / INITIAL_ADMIN_PASSWORD (read once at startup).
+ * Every other /api/v1/admin/* route is gated in HttpServer.createServer.
+ * @param {HttpServer} server
+ */
+function registerAdminAuthRoutes(server) {
+  const adminEmail = (process.env.INITIAL_ADMIN_EMAIL || '').trim().toLowerCase();
+  const adminPasswordHash = process.env.INITIAL_ADMIN_PASSWORD ? hashPassword(process.env.INITIAL_ADMIN_PASSWORD) : null;
+  // shortcut: in-memory, per-client-address failure counter; resets on restart and trusts cf-connecting-ip.
+  const failures = new Map();
+
+  server.post('/api/v1/admin/login', async (req, res) => {
+    if (!adminEmail || !adminPasswordHash) {
+      HttpServer.json(res, 503, { error: 'Admin login is not configured. Set INITIAL_ADMIN_EMAIL and INITIAL_ADMIN_PASSWORD.' });
+      return;
+    }
+    const clientKey = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || 'unknown');
+    const record = failures.get(clientKey);
+    if (record && record.count >= LOGIN_MAX_FAILURES && Date.now() - record.since < LOGIN_LOCKOUT_MS) {
+      HttpServer.json(res, 429, { error: 'Too many failed logins. Try again later.' });
+      return;
+    }
+
+    const body = await HttpServer.parseBody(req).catch(() => ({}));
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    // Always run the PBKDF2 check so a wrong email costs the same time as a wrong password.
+    const passwordOk = verifyPassword(password, adminPasswordHash);
+    if (!passwordOk || email !== adminEmail) {
+      const fresh = !record || Date.now() - record.since >= LOGIN_LOCKOUT_MS;
+      failures.set(clientKey, { count: fresh ? 1 : record.count + 1, since: fresh ? Date.now() : record.since });
+      HttpServer.json(res, 401, { error: 'Invalid email or password' });
+      return;
+    }
+
+    failures.delete(clientKey);
+    res.setHeader('Set-Cookie', sessionCookie(req, signAdminSession(adminEmail), ADMIN_SESSION_TTL_MS / 1000));
+    HttpServer.json(res, 200, { success: true, email: adminEmail });
+  });
+
+  server.post('/api/v1/admin/logout', async (req, res) => {
+    res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
+    HttpServer.json(res, 200, { success: true });
+  });
+
+  server.get('/api/v1/admin/session', async (req, res) => {
+    HttpServer.json(res, 200, { authenticated: true, email: req.adminSession.sub });
+  });
+}
+
 /**
  * Registers merchant admin dashboard routes.
  * @param {HttpServer} server
@@ -104,6 +162,8 @@ export function registerAdminRoutes(server, ctx) {
       ? ctx.merchantRepo.getDefault()
       : (ctx.merchantRepo.findById('00000000-0000-0000-0000-000000000001') || ctx.merchantRepo.findAll()[0]);
   };
+
+  registerAdminAuthRoutes(server);
 
   // GET /api/v1/admin/queue
   server.get('/api/v1/admin/queue', async (req, res) => {

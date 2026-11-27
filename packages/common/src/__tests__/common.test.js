@@ -10,6 +10,7 @@ import {
   verifyHmac,
   hashPassword,
   verifyPassword,
+  requireSecret,
   isValidVpa,
   buildUpiUri,
   buildUpiIntentUri,
@@ -235,6 +236,38 @@ describe('@youpi/common Unit Tests', () => {
       });
 
       assert.notEqual(fp1, fpDiffTime);
+    });
+  });
+
+  describe('requireSecret', () => {
+    const withEnv = (vars, fn) => {
+      const saved = { ...process.env };
+      Object.assign(process.env, vars);
+      try { return fn(); } finally {
+        for (const k of Object.keys(vars)) { if (k in saved) process.env[k] = saved[k]; else delete process.env[k]; }
+      }
+    };
+
+    test('returns the environment value when set', () => {
+      withEnv({ YOUPI_TEST_SECRET_A: 'from-env-value' }, () => {
+        assert.equal(requireSecret('YOUPI_TEST_SECRET_A'), 'from-env-value');
+      });
+    });
+
+    test('throws in production when the secret is missing', () => {
+      withEnv({ NODE_ENV: 'production' }, () => {
+        delete process.env.YOUPI_TEST_SECRET_B;
+        assert.throws(() => requireSecret('YOUPI_TEST_SECRET_B'), /YOUPI_TEST_SECRET_B/);
+      });
+    });
+
+    test('outside production uses a stable random value per process', () => {
+      withEnv({ NODE_ENV: 'development' }, () => {
+        delete process.env.YOUPI_TEST_SECRET_C;
+        const first = requireSecret('YOUPI_TEST_SECRET_C');
+        assert.match(first, /^[0-9a-f]{64}$/);
+        assert.equal(requireSecret('YOUPI_TEST_SECRET_C'), first);
+      });
     });
   });
 });

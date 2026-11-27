@@ -976,6 +976,23 @@
 
 <body>
 
+  <!-- ADMIN LOGIN (shown when any admin call returns 401) -->
+  <div id="adminLoginOverlay" role="dialog" aria-modal="true" aria-labelledby="adminLoginTitle"
+    style="display:none; position:fixed; inset:0; z-index:10000; background:var(--bg); align-items:center; justify-content:center; padding:1rem;">
+    <form id="adminLoginForm" onsubmit="submitAdminLogin(event)"
+      style="width:100%; max-width:360px; background:var(--bg-card); border:1px solid var(--border); border-radius:12px; padding:1.5rem; display:flex; flex-direction:column; gap:0.75rem;">
+      <h1 id="adminLoginTitle" style="margin:0; font-size:1.15rem; color:var(--text-heading);">YOUPI PG admin login</h1>
+      <label for="adminLoginEmail" style="font-size:0.8rem; color:var(--text-muted);">Email</label>
+      <input id="adminLoginEmail" type="email" autocomplete="username" required
+        style="padding:0.55rem 0.7rem; border:1px solid var(--border); border-radius:8px; background:var(--bg-input); color:var(--text);">
+      <label for="adminLoginPassword" style="font-size:0.8rem; color:var(--text-muted);">Password</label>
+      <input id="adminLoginPassword" type="password" autocomplete="current-password" required
+        style="padding:0.55rem 0.7rem; border:1px solid var(--border); border-radius:8px; background:var(--bg-input); color:var(--text);">
+      <p id="adminLoginError" role="alert" style="margin:0; min-height:1.1em; font-size:0.8rem; color:#dc2626;"></p>
+      <button type="submit" class="btn btn-primary">Log in</button>
+    </form>
+  </div>
+
   <!-- TOP HEADER -->
   <header>
     <div class="brand-group">
@@ -1014,6 +1031,9 @@
         <span class="badge badge-info" id="headerEnvBadge" style="font-size:0.72rem; padding:0.15rem 0.5rem;">💻
           LOCALHOST</span>
       </div>
+
+      <button type="button" class="btn btn-secondary" onclick="adminLogout()"
+        style="padding:0.3rem 0.75rem; font-size:0.75rem;">Log out</button>
 
       <!-- Live Polling Indicator -->
       <div class="live-pulse-badge">
@@ -3376,6 +3396,52 @@
 
   <script>
     const API_BASE = "{{API_BASE_URL}}";
+
+    // Admin session: same-origin fetch and EventSource send the HttpOnly cookie; any 401 shows the login screen.
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const res = await nativeFetch(input, { credentials: 'same-origin', ...init });
+      if (res.status === 401 && !String(input).includes('/api/v1/admin/login')) showAdminLogin();
+      return res;
+    };
+
+    function showAdminLogin() {
+      const overlay = document.getElementById('adminLoginOverlay');
+      if (overlay.style.display === 'flex') return;
+      overlay.style.display = 'flex';
+      document.getElementById('adminLoginEmail').focus();
+    }
+
+    async function submitAdminLogin(event) {
+      event.preventDefault();
+      const errorEl = document.getElementById('adminLoginError');
+      errorEl.textContent = '';
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/admin/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: document.getElementById('adminLoginEmail').value,
+            password: document.getElementById('adminLoginPassword').value
+          })
+        });
+        if (res.ok) {
+          location.reload();
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        errorEl.textContent = data.error || `Login failed (${res.status})`;
+      } catch {
+        errorEl.textContent = 'Could not reach the server. Check that payment-api is running.';
+      }
+    }
+
+    async function adminLogout() {
+      await fetch(`${API_BASE}/api/v1/admin/logout`, { method: 'POST' }).catch(() => {});
+      location.reload();
+    }
+
+    fetch(`${API_BASE}/api/v1/admin/session`).catch(() => {});
     let currentEnvMode = 'localhost';
     let currentDomainPrefix = 'pay';
     let currentDomainTld = '';

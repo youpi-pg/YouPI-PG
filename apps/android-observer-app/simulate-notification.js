@@ -7,7 +7,11 @@ import { AndroidObserverDriver } from './driver.js';
  */
 
 const API_BASE = process.env.BASE_PAYMENT_API_URL || 'http://localhost:6100';
-const ENROLLMENT_SECRET = process.env.ANDROID_ENROLLMENT_SECRET || 'android_pairing_enrollment_secret_key_32_chars';
+const ENROLLMENT_SECRET = process.env.ANDROID_ENROLLMENT_SECRET;
+if (!ENROLLMENT_SECRET) {
+  console.error('Set ANDROID_ENROLLMENT_SECRET (same value the payment API uses) before running the simulator.');
+  process.exit(1);
+}
 
 async function main() {
   console.log('========================================================');

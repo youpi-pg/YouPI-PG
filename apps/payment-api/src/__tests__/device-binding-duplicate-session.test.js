@@ -1,4 +1,5 @@
 import { test, describe, before, after } from 'node:test';
+import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database, CustomerRepository, PaymentSessionRepository, MerchantRepository } from '@youpi/db';
@@ -37,7 +38,7 @@ describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
         headers: {
           'Content-Type': 'application/json',
           'x-merchant-id': merchantId,
-          ...(options.headers || {})
+          ...(String(path).includes('/api/v1/admin/') ? { Authorization: `Bearer ${signAdminSession('test')}` } : {}), ...(options.headers || {})
         }
       }, res => {
         let data = '';

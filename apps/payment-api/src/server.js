@@ -1,5 +1,19 @@
 import http from 'node:http';
 import { URL } from 'node:url';
+import { readAdminSession } from '@youpi/common';
+
+const ADMIN_PREFIX = '/api/v1/admin/';
+const PUBLIC_ADMIN_PATHS = new Set(['/api/v1/admin/login']);
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Device-Id, X-Timestamp, X-Signature'
+};
+
+// Admin routes are same-origin only (merchant-admin proxies them), so they never get wildcard CORS.
+function corsHeadersFor(url = '') {
+  return url.startsWith(ADMIN_PREFIX) ? {} : CORS_HEADERS;
+}
 
 /**
  * Lightweight, high-performance HTTP router and server with native SSE and CORS.
@@ -76,7 +90,7 @@ export class HttpServer {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*'
+      ...corsHeadersFor(res.req?.url)
     });
 
     res.write('event: connected\ndata: {"status":"connected"}\n\n');
@@ -114,9 +128,7 @@ export class HttpServer {
     );
     res.writeHead(statusCode, {
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Device-Id, X-Timestamp, X-Signature'
+      ...corsHeadersFor(res.req?.url)
     });
     res.end(jsonStr);
   }
@@ -155,11 +167,7 @@ export class HttpServer {
     return http.createServer(async (req, res) => {
       // Handle CORS preflight
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Device-Id, X-Timestamp, X-Signature'
-        });
+        res.writeHead(204, corsHeadersFor(req.url));
         res.end();
         return;
       }
@@ -167,6 +175,15 @@ export class HttpServer {
       const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = req.method.toUpperCase();
+
+      if (pathname.startsWith(ADMIN_PREFIX) && !PUBLIC_ADMIN_PATHS.has(pathname)) {
+        req.adminSession = readAdminSession(req.headers);
+        if (!req.adminSession) {
+          req.resume(); // drain any body so keep-alive sockets stay usable
+          HttpServer.json(res, 401, { error: 'Admin login required' });
+          return;
+        }
+      }
 
       for (const route of this.routes) {
         if (route.method === method) {

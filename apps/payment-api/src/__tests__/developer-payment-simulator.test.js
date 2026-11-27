@@ -1,4 +1,5 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
+import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Database, CustomerRepository, CustomerSessionRepository, PaymentSessionRepository, MerchantRepository } from '@youpi/db';
@@ -44,7 +45,7 @@ describe('Feature 65: Developer Payment Simulator Integration & Acceptance Suite
       const url = new URL(path, baseUrl);
       const headers = {
         'Content-Type': 'application/json',
-        ...(options.headers || {})
+        ...(String(path).includes('/api/v1/admin/') ? { Authorization: `Bearer ${signAdminSession('test')}` } : {}), ...(options.headers || {})
       };
       if (options.merchantAuth !== false && !headers['x-merchant-id']) {
         headers['x-merchant-id'] = merchantId;
@@ -104,7 +105,7 @@ describe('Feature 65: Developer Payment Simulator Integration & Acceptance Suite
     assert.equal(unauthRes.status, 401);
     assert.equal(unauthRes.body.success, false);
 
-    // 2. Customer token without merchant auth -> 403
+    // 2. A customer token is not an admin session -> rejected by the admin gate (401)
     const cust = customerRepo.create({
       merchantId,
       name: 'Regular Customer',
@@ -122,8 +123,8 @@ describe('Feature 65: Developer Payment Simulator Integration & Acceptance Suite
         'Authorization': `Bearer ${custToken}`
       }
     });
-    assert.equal(custRes.status, 403);
-    assert.equal(custRes.body.success, false);
+    assert.equal(custRes.status, 401);
+    assert.equal(custRes.body.error, 'Admin login required');
   });
 
   test('1, 2, 3. Developer can search existing customer, list sessions, and identify active session', async () => {

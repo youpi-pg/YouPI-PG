@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { GmailPoller } from './gmail-poller.js';
+import { GmailPoller, paymentApiAuthHeaders } from './gmail-poller.js';
 import { GmailBrowserAutomator } from './browser-automator.js';
 
 export class GmailObserverServer {
@@ -57,7 +57,7 @@ export class GmailObserverServer {
         let clientId = '';
         const apiBase = (this.poller.apiBaseUrl && !this.poller.apiBaseUrl.includes('gauravtesting.online')) ? this.poller.apiBaseUrl : `http://127.0.0.1:${process.env.PAYMENT_API_PORT || 6100}`;
         try {
-          const credRes = await fetch(`${apiBase}/api/v1/admin/gmail/credentials`);
+          const credRes = await fetch(`${apiBase}/api/v1/admin/gmail/credentials`, { headers: paymentApiAuthHeaders() });
           if (credRes.ok) {
             const credData = await credRes.json();
             clientId = credData.clientId || credData.gmailConfig?.clientId || '';
@@ -105,7 +105,7 @@ export class GmailObserverServer {
           const apiBase = (this.poller.apiBaseUrl && !this.poller.apiBaseUrl.includes('gauravtesting.online')) ? this.poller.apiBaseUrl : `http://127.0.0.1:${process.env.PAYMENT_API_PORT || 6100}`;
 
           try {
-            const credRes = await fetch(`${apiBase}/api/v1/admin/gmail/credentials`);
+            const credRes = await fetch(`${apiBase}/api/v1/admin/gmail/credentials`, { headers: paymentApiAuthHeaders() });
             if (credRes.ok) {
               const credData = await credRes.json();
               clientId = credData.clientId || credData.gmailConfig?.clientId || '';
@@ -183,7 +183,7 @@ export class GmailObserverServer {
           try {
             await fetch(`${apiBase}/api/v1/admin/gmail/credentials`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', ...paymentApiAuthHeaders() },
               body: JSON.stringify({
                 clientId,
                 clientSecret,
