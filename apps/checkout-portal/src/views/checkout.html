@@ -3267,15 +3267,6 @@
             <div class="ypg-auth-sub-desc" id="authViewSubTitle">Enter your 10-digit WhatsApp mobile number to continue
             </div>
 
-            <!-- Saved Account (1-Tap Selection) -->
-            <div class="ypg-saved-accs-wrapper" id="preAuthSavedAccountsContainer" hidden>
-              <div
-                style="font-size:11px; font-weight:800; color:var(--ypg-text-muted); text-transform:uppercase; margin-bottom:8px;">
-                Saved Account
-              </div>
-              <div id="savedAccountsList"></div>
-            </div>
-
             <!-- STEP 1: ENTER MOBILE NUMBER -->
             <div id="authStepMobile">
               <div class="ypg-input-group">
@@ -4147,77 +4138,29 @@
     let activeCustomer = null;
     let activeToken = null;
 
-    const STORAGE_KEY_IDENTITY = 'youpi.customer.identity';
-    const STORAGE_KEY_ACCOUNTS = 'youpi.customer.accounts';
-    const STORAGE_KEY_ACTIVE = 'youpi.customer.activeId';
-    const MAX_IDENTITY_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (maximum 1 week)
+    // Login lives in the HttpOnly youpi_session cookie; nothing about the customer is kept in browser storage.
+    // activeToken is either a token from a login made on this page (memory only, used when the browser blocks
+    // the iframe cookie) or COOKIE_SESSION, meaning "logged in via cookie" (never sent anywhere).
+    const COOKIE_SESSION = 'cookie-session';
+    const LEGACY_STORAGE_KEYS = ['youpi.customer.identity', 'youpi.customer.accounts', 'youpi.customer.activeId', 'ypg_customer_token'];
 
     function getPreservedIdentity() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY_IDENTITY);
-        if (!raw) return null;
-        const data = JSON.parse(raw);
-        if (!data || !data.customer) {
-          clearPreservedIdentity();
-          return null;
-        }
-        const now = Date.now();
-        const expiry = data.expiresAt || ((data.savedAt || now) + MAX_IDENTITY_AGE_MS);
-        if (now > expiry) {
-          console.log('[Auth] Preserved identity expired (> 1 week). Purging.');
-          clearPreservedIdentity();
-          return null;
-        }
-        return data;
-      } catch {
-        return null;
-      }
+      return activeCustomer ? { customer: activeCustomer, token: activeToken } : null;
     }
 
     function savePreservedIdentity(cust, token) {
       if (!cust || !cust.id) return;
-      try {
-        const now = Date.now();
-        const cleanCust = {
-          id: cust.id,
-          name: cust.name || cust.fullName || 'Customer',
-          email: cust.email || '',
-          mobileNumber: cust.mobileNumber || cust.phoneNumber || '',
-          status: cust.status || 'ACTIVE'
-        };
-        const resolvedToken = token || activeToken || localStorage.getItem('ypg_customer_token') || null;
-        const payload = {
-          customer: cleanCust,
-          token: resolvedToken,
-          savedAt: now,
-          expiresAt: now + MAX_IDENTITY_AGE_MS
-        };
-        // 1. Preserve 1-week identity
-        localStorage.setItem(STORAGE_KEY_IDENTITY, JSON.stringify(payload));
-        // 2. Strict single-user saved account store
-        localStorage.setItem(STORAGE_KEY_ACCOUNTS, JSON.stringify([cleanCust]));
-        localStorage.setItem(STORAGE_KEY_ACTIVE, cust.id);
-        if (resolvedToken) {
-          localStorage.setItem('ypg_customer_token', resolvedToken);
-        }
-      } catch { }
+      activeCustomer = cust;
+      activeToken = token || activeToken || COOKIE_SESSION;
     }
 
     function clearPreservedIdentity() {
-      try {
-        localStorage.removeItem(STORAGE_KEY_IDENTITY);
-        localStorage.removeItem(STORAGE_KEY_ACCOUNTS);
-        localStorage.removeItem(STORAGE_KEY_ACTIVE);
-        localStorage.removeItem('ypg_customer_token');
-      } catch { }
+      activeCustomer = null;
+      activeToken = null;
     }
 
-    // Immediately restore 1-week preserved identity if present
-    const initPreserved = getPreservedIdentity();
-    if (initPreserved && initPreserved.customer) {
-      activeCustomer = initPreserved.customer;
-      activeToken = initPreserved.token || null;
-    }
+    // Older versions of this page stored the profile and token; remove them.
+    try { LEGACY_STORAGE_KEYS.forEach(key => localStorage.removeItem(key)); } catch { }
 
     // Notify parent if embedded in iframe
     if (window.parent !== window || location.search.includes('embedded=1')) {
@@ -4288,7 +4231,22 @@
     }
 
     // Store return URL resolver (used when user cancels payment or returns to merchant store)
+    /** Navigation targets from query params or the payment must be http(s): never javascript: or data:. */
+    function safeHttpUrl(value) {
+      try {
+        const parsed = new URL(String(value), window.location.href);
+        return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : null;
+      } catch {
+        return null;
+      }
+    }
+
     function getStoreReturnUrl() {
+      const url = rawStoreReturnUrl();
+      return url ? safeHttpUrl(url) : url;
+    }
+
+    function rawStoreReturnUrl() {
       if (typeof state !== 'undefined' && state) {
         if (state.cancelUrl) {
           return state.cancelUrl;
@@ -4385,83 +4343,6 @@
       }).catch(() => { });
     }
 
-    // --- SAVED / REMEMBERED CUSTOMER ACCOUNT (STRICT SINGLE USER) ---
-    function getRememberedAccounts() {
-      try {
-        const preserved = getPreservedIdentity();
-        if (preserved && preserved.customer) {
-          return [preserved.customer];
-        }
-        const raw = localStorage.getItem(STORAGE_KEY_ACCOUNTS);
-        if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed) || parsed.length === 0) return [];
-        return [parsed[0]]; // Strictly single user only
-      } catch {
-        return [];
-      }
-    }
-
-    function saveRememberedAccount(cust, token) {
-      if (!cust || !cust.id) return;
-      savePreservedIdentity(cust, token);
-    }
-
-    function removeRememberedAccount(customerId, e) {
-      if (e) {
-        e.stopPropagation();
-        e.preventDefault();
-      }
-      clearPreservedIdentity();
-      if (activeCustomer && activeCustomer.id === customerId) {
-        activeCustomer = null;
-        activeToken = null;
-      }
-      updateCustomerDisplay(null);
-      renderSavedAccountsUI();
-    }
-
-    function renderSavedAccountsUI() {
-      const accounts = getRememberedAccounts();
-      const container = document.getElementById('preAuthSavedAccountsContainer');
-      const listEl = document.getElementById('savedAccountsList');
-      const badge = document.getElementById('savedAccountCountBadge');
-
-      if (badge) badge.style.display = 'none';
-
-      if (container && listEl) {
-        if (accounts.length > 0) {
-          container.hidden = false;
-          let html = '';
-          accounts.slice(0, 1).forEach(acc => {
-            const initial = (acc.name || 'U').charAt(0).toUpperCase();
-            const isActive = activeCustomer && activeCustomer.id === acc.id;
-            html += `
-              <div class="saved-account-row ${isActive ? 'active' : ''}" onclick="handleSelectSavedAccount('${acc.id}', event)">
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <div style="width:28px; height:28px; border-radius:50%; background:#e0f2fe; color:#0369a1; font-weight:800; font-size:12px; display:flex; align-items:center; justify-content:center;">${initial}</div>
-                  <div>
-                    <div style="font-size:13px; font-weight:700;">${escapeHtml(acc.name)}</div>
-                    <div style="font-size:11px; color:#64748b;">${escapeHtml(acc.email || '')} ${acc.mobileNumber ? '&bull; ' + escapeHtml(acc.mobileNumber) : ''}</div>
-                  </div>
-                </div>
-                <div style="display:flex; align-items:center; gap:6px;">
-                  <button type="button" class="ypg-btn-select-account" style="background:#eff6ff; border:1px solid #bfdbfe; color:var(--ypg-blue); font-size:11px; font-weight:700; padding:4px 10px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:2px; transition:all 0.15s;" onclick="handleSelectSavedAccount('${acc.id}', event)">
-                    <span>Select</span> &rsaquo;
-                  </button>
-                  <button type="button" style="background:none; border:none; color:#94a3b8; font-size:14px; cursor:pointer; padding:2px 6px;" onclick="removeRememberedAccount('${acc.id}', event)" title="Remove Account">✕</button>
-                </div>
-              </div>
-            `;
-          });
-          listEl.innerHTML = html;
-        } else {
-          container.hidden = true;
-          listEl.innerHTML = '';
-        }
-      }
-    }
-
     let currentAuthMobile = '';
     let currentAuthName = '';
     let currentAuthEmail = '';
@@ -4516,13 +4397,11 @@
       const stepOtp = document.getElementById('authStepOtp');
       const title = document.getElementById('authViewMainTitle');
       const subtitle = document.getElementById('authViewSubTitle');
-      const savedAccountsBox = document.getElementById('preAuthSavedAccountsContainer');
 
       if (step === 'mobile') {
         if (stepMobile) stepMobile.hidden = false;
         if (stepSignup) stepSignup.hidden = true;
         if (stepOtp) stepOtp.hidden = true;
-        if (savedAccountsBox && getRememberedAccounts().length > 0) savedAccountsBox.hidden = false;
         if (title) title.innerText = 'Sign in to Pay';
         if (subtitle) subtitle.innerText = 'Enter your 10-digit WhatsApp mobile number to continue';
         const input = document.getElementById('authMobileInput');
@@ -4538,7 +4417,6 @@
         if (stepMobile) stepMobile.hidden = true;
         if (stepSignup) stepSignup.hidden = false;
         if (stepOtp) stepOtp.hidden = true;
-        if (savedAccountsBox) savedAccountsBox.hidden = true;
         if (title) title.innerText = 'Create Account';
         if (subtitle) subtitle.innerText = 'Complete your profile to proceed with instant checkout';
         const badge = document.getElementById('authSignupPhoneBadge');
@@ -4554,7 +4432,6 @@
         if (stepMobile) stepMobile.hidden = true;
         if (stepSignup) stepSignup.hidden = true;
         if (stepOtp) stepOtp.hidden = false;
-        if (savedAccountsBox) savedAccountsBox.hidden = true;
         if (title) title.innerText = 'Verify Mobile OTP';
         if (subtitle) subtitle.innerText = 'Enter the 6-digit code sent to your WhatsApp number';
         const badge = document.getElementById('authOtpPhoneBadge');
@@ -4628,13 +4505,11 @@
           return;
         }
 
-        const accounts = getRememberedAccounts();
-        const savedMatch = accounts.find(a => String(a.mobileNumber || '').replace(/\D/g, '').slice(-10) === clean);
-
-        if (data.exists && data.customer) {
-          // Existing customer in DB -> automatically send OTP and show OTP screen
-          currentAuthName = data.customer.name;
-          currentAuthEmail = data.customer.email;
+        if (data.exists) {
+          // Existing customer in DB -> automatically send OTP and show OTP screen.
+          // check-user reveals only existence; the profile arrives after OTP verification.
+          currentAuthName = '';
+          currentAuthEmail = '';
           btn.innerHTML = '<span>Sending WhatsApp OTP...</span>';
 
           const sendRes = await fetch(`${API_BASE}/api/v1/customer/send-otp`, {
@@ -4649,32 +4524,7 @@
 
           const greetingEl = document.getElementById('authOtpGreeting');
           if (greetingEl) {
-            greetingEl.innerHTML = `Welcome back, <strong>${escapeHtml(data.customer.name)}</strong>! Enter the 6-digit WhatsApp OTP:`;
-          }
-
-          goToAuthStep('otp');
-          showOptionToast('OTP sent to your WhatsApp number!');
-        } else if (savedMatch) {
-          // Known customer in browser saved accounts -> dispatch OTP directly with saved profile
-          currentAuthName = savedMatch.name || 'Customer';
-          currentAuthEmail = savedMatch.email || '';
-          btn.innerHTML = '<span>Sending WhatsApp OTP...</span>';
-
-          const sendRes = await fetch(`${API_BASE}/api/v1/customer/send-otp`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              mobileNumber: clean,
-              name: currentAuthName,
-              email: currentAuthEmail
-            })
-          });
-          const sendData = await sendRes.json();
-          if (sendData && sendData.devOtp) lastReceivedDevOtp = sendData.devOtp;
-
-          const greetingEl = document.getElementById('authOtpGreeting');
-          if (greetingEl) {
-            greetingEl.innerHTML = `Welcome back, <strong>${escapeHtml(currentAuthName)}</strong>! Enter the 6-digit WhatsApp OTP:`;
+            greetingEl.textContent = 'Welcome back! Enter the 6-digit WhatsApp OTP:';
           }
 
           goToAuthStep('otp');
@@ -4778,18 +4628,13 @@
         const data = await res.json();
 
         if (res.ok && data.customer) {
-          activeCustomer = data.customer;
-          activeToken = data.token;
-          saveRememberedAccount(activeCustomer, activeToken);
+          savePreservedIdentity(data.customer, data.token);
 
           // Bind session
           await fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/bind-customer`, {
             method: 'POST',
-            headers: getApiHeaders({
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${activeToken}`
-            }),
-            body: JSON.stringify({ token: activeToken, customerId: activeCustomer.id })
+            headers: getApiHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ customerId: activeCustomer.id })
           });
 
           emitTriggerHook('AUTH_COMPLETED', { customerId: activeCustomer.id });
@@ -4837,83 +4682,6 @@
         }
       } catch (e) {
         showOptionToast('Network error resending OTP.');
-      }
-    }
-
-    async function handleSelectSavedAccount(accountId, event) {
-      if (event) {
-        event.stopPropagation();
-      }
-      const accounts = getRememberedAccounts();
-      const account = accounts.find(a => a.id === accountId);
-      if (!account) return;
-
-      const rawPhone = account.mobileNumber || '';
-      const clean = String(rawPhone).replace(/\D/g, '').slice(-10);
-
-      if (!clean || clean.length !== 10) {
-        showOptionToast('Saved account does not have a valid 10-digit mobile number.');
-        const input = document.getElementById('authMobileInput');
-        if (input) {
-          input.value = rawPhone;
-          input.focus();
-        }
-        return;
-      }
-
-      currentAuthMobile = clean;
-      currentAuthName = account.name || 'Customer';
-      currentAuthEmail = account.email || '';
-
-      const input = document.getElementById('authMobileInput');
-      if (input) input.value = clean;
-
-      // Provide visual loading feedback on the clicked button if present
-      const selectBtn = event?.currentTarget?.querySelector?.('.ypg-btn-select-account') ||
-        (event?.target?.classList?.contains('ypg-btn-select-account') ? event.target : null);
-      const oldBtnHtml = selectBtn ? selectBtn.innerHTML : null;
-      if (selectBtn) {
-        selectBtn.disabled = true;
-        selectBtn.innerHTML = '<span>Sending OTP...</span>';
-      }
-
-      showOptionToast(`Sending WhatsApp OTP to +91 ${clean}...`);
-
-      try {
-        const res = await fetch(`${API_BASE}/api/v1/customer/send-otp`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mobileNumber: clean,
-            name: currentAuthName,
-            email: currentAuthEmail
-          })
-        });
-        const data = await res.json();
-        if (data && data.devOtp) lastReceivedDevOtp = data.devOtp;
-
-        if (!res.ok) {
-          showOptionToast(data.error || 'Failed to send WhatsApp OTP.');
-          return;
-        }
-
-        const greetingEl = document.getElementById('authOtpGreeting');
-        if (greetingEl) {
-          greetingEl.innerHTML = `Welcome back, <strong>${escapeHtml(account.name || 'Customer')}</strong>! Enter the 6-digit WhatsApp OTP:`;
-        }
-        const badge = document.getElementById('authOtpPhoneBadge');
-        if (badge) badge.innerText = '+91 ' + clean;
-
-        goToAuthStep('otp');
-        showOptionToast('WhatsApp verification code sent!');
-      } catch (err) {
-        console.error('[Select Saved Account Error]:', err);
-        showOptionToast('Network error sending WhatsApp OTP.');
-      } finally {
-        if (selectBtn && oldBtnHtml) {
-          selectBtn.disabled = false;
-          selectBtn.innerHTML = oldBtnHtml;
-        }
       }
     }
 
@@ -4991,14 +4759,9 @@
       const popoverPc = document.getElementById('accountMenuPopoverPc');
       if (popoverPc) { popoverPc.setAttribute('hidden', ''); popoverPc.hidden = true; popoverPc.style.display = 'none'; }
 
-      if (activeToken) {
-        try {
-          await fetch(`${API_BASE}/api/v1/customer/logout`, {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${activeToken}` }
-          });
-        } catch { }
-      }
+      try {
+        await fetch(`${API_BASE}/api/v1/customer/logout`, { method: 'POST', headers: getApiHeaders() });
+      } catch { }
 
       clearPreservedIdentity();
       activeCustomer = null;
@@ -5007,7 +4770,6 @@
       updateCustomerDisplay(null);
       setGatewayAuthMode(true);
       goToAuthStep('mobile');
-      renderSavedAccountsUI();
     }
 
     function escapeHtml(str) {
@@ -5244,7 +5006,7 @@
             }, () => {
               const el = document.getElementById('codTimerText');
               if (el) el.textContent = 'Expired';
-              fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST' }).catch(() => { });
+              fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST', headers: getApiHeaders() }).catch(() => { });
               loadState();
             });
           } else if (method === 'UPI') {
@@ -5256,7 +5018,7 @@
               }, () => {
                 const el = document.getElementById('activeTimerText');
                 if (el) el.textContent = 'Expired';
-                fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST' }).catch(() => { });
+                fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST', headers: getApiHeaders() }).catch(() => { });
                 loadState();
               });
             } else if (resData.status === 'QUEUED') {
@@ -5290,7 +5052,7 @@
       try {
         const res = await fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/confirm-cod`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' }
+          headers: getApiHeaders({ 'Content-Type': 'application/json' })
         });
         const data = await res.json();
         if (res.ok) {
@@ -5491,10 +5253,9 @@
       if (typeof DeviceIdentity !== 'undefined' && DeviceIdentity?.currentDeviceToken) {
         headers['X-Device-Token'] = DeviceIdentity.currentDeviceToken;
       }
-      const token = activeToken || (getPreservedIdentity()?.token) || localStorage.getItem('ypg_customer_token');
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-        headers['x-customer-token'] = token;
+      headers['X-Youpi-Client'] = 'checkout'; // lets the server accept the session cookie (CSRF guard)
+      if (activeToken && activeToken !== COOKIE_SESSION) {
+        headers['Authorization'] = `Bearer ${activeToken}`;
       }
       return headers;
     }
@@ -5919,7 +5680,7 @@
                   window.parent.postMessage({ event: 'youpi.cancel', redirectUrl: storeUrl }, '*');
                   window.parent.postMessage({ event: 'youpi.payment_cancelled', redirectUrl: storeUrl }, '*');
                 } catch (e) {}
-              } else if (storeUrl && storeUrl !== '#' && !storeUrl.startsWith('javascript:')) {
+              } else if (storeUrl && storeUrl !== '#') {
                 window.location.href = storeUrl;
               } else {
                 window.history.back();
@@ -5995,18 +5756,21 @@
           emitTriggerHook('PAYMENT_COMPLETED', { amount: data.amount, method: data.method, isCod: isCodOrder });
 
           try {
+            // The parent may be any site embedding the checkout, so customer and branding details stay here.
+            const { customer: _customer, branding: _branding, ...publicPaymentData } = data;
             window.parent.postMessage({
               event: 'youpi.payment_success',
-              data: data
+              data: publicPaymentData
             }, '*');
           } catch (e) { }
 
           const btnReturn = document.getElementById('btnReturnStore') || document.getElementById('btnReturnToStore');
-          if (btnReturn && data.returnUrl) {
+          const safeReturnUrl = data.returnUrl ? safeHttpUrl(data.returnUrl) : null;
+          if (btnReturn && safeReturnUrl) {
             btnReturn.hidden = false;
-            btnReturn.href = data.returnUrl;
+            btnReturn.href = safeReturnUrl;
             if (window.parent === window) {
-              setTimeout(() => { window.location.href = data.returnUrl; }, 2000);
+              setTimeout(() => { window.location.href = safeReturnUrl; }, 2000);
             }
           } else if (btnReturn) {
             btnReturn.hidden = true;
@@ -6026,11 +5790,8 @@
           try {
             const res = await fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/bind-customer`, {
               method: 'POST',
-              headers: getApiHeaders({
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-              }),
-              body: JSON.stringify({ token, customerId })
+              headers: getApiHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ customerId })
             });
             if (res.ok) {
               const boundData = await res.json().catch(() => null);
@@ -6043,7 +5804,6 @@
               activeToken = null;
               setGatewayAuthMode(true);
               goToAuthStep('mobile');
-              renderSavedAccountsUI();
             }
           } catch (e) {
           } finally {
@@ -6054,13 +5814,7 @@
 
       // 3. Pre-Gateway Customer Authentication Gate (Preserves identity up to 1 week)
       if (data.customer) {
-        activeCustomer = data.customer;
-      } else if (!activeCustomer) {
-        const preserved = getPreservedIdentity();
-        if (preserved && preserved.customer) {
-          activeCustomer = preserved.customer;
-          activeToken = preserved.token || activeToken;
-        }
+        savePreservedIdentity(data.customer);
       }
       const hasCustomer = Boolean(data.customer || activeCustomer);
 
@@ -6071,7 +5825,6 @@
         if (!currentAuthStep || (currentAuthStep === 'mobile' && !isAlreadyOnMobile)) {
           goToAuthStep('mobile');
         }
-        renderSavedAccountsUI();
         return;
       }
 
@@ -6132,7 +5885,7 @@
           }, () => {
             const el = document.getElementById('codTimerText');
             if (el) el.textContent = 'Expired';
-            fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST' }).catch(() => { });
+            fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST', headers: getApiHeaders() }).catch(() => { });
             loadState();
           }, data.expiresAt);
         } else if (currentSelectedMethod === 'CASH_COUNTER') {
@@ -6183,7 +5936,7 @@
             if (tText) tText.textContent = 'Expired';
             if (btnContinue) btnContinue.style.display = 'none';
             closeProcessingModal();
-            fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST' }).catch(() => { });
+            fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/expire`, { method: 'POST', headers: getApiHeaders() }).catch(() => { });
             loadState();
           }, targetExpiry);
         }
@@ -6444,7 +6197,8 @@
 
       try {
         const res = await fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/payment-done`, {
-          method: 'POST'
+          method: 'POST',
+          headers: getApiHeaders()
         });
         if (res.ok) {
           loadState();
@@ -6467,11 +6221,7 @@
           if (DeviceIdentity.currentDeviceId) headers['X-Device-Id'] = DeviceIdentity.currentDeviceId;
           if (DeviceIdentity.currentDeviceToken) headers['X-Device-Token'] = DeviceIdentity.currentDeviceToken;
         }
-        const token = activeToken || localStorage.getItem('ypg_customer_token');
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-          headers['x-customer-token'] = token;
-        }
+        Object.assign(headers, getApiHeaders());
         const res = await fetch(`${API_BASE}/api/v1/checkout/${PAYMENT_ID}/retry-new-payment`, {
           method: 'POST',
           headers
@@ -6837,15 +6587,6 @@
     }
 
     // Boot checkout - restore preserved 1-week identity if available
-    const bootPreserved = getPreservedIdentity();
-    if (bootPreserved && bootPreserved.customer) {
-      activeCustomer = bootPreserved.customer;
-      activeToken = bootPreserved.token || localStorage.getItem('ypg_customer_token') || null;
-      updateCustomerDisplay(activeCustomer);
-    } else {
-      activeCustomer = null;
-      activeToken = null;
-    }
 
     try {
       const initEl = document.getElementById('ypgInitialState');

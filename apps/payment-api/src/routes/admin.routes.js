@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import { HttpServer } from '../server.js';
-import { PaymentStatus, PaymentMethod, SellingMode, AuditActorType, isValidVpa, toRupeesString, deriveCloudflareRoutes, resolveRuntimeUrls, hashPassword, verifyPassword, signAdminSession, ADMIN_SESSION_COOKIE, ADMIN_SESSION_TTL_MS } from '@youpi/common';
+import { PaymentStatus, PaymentMethod, SellingMode, AuditActorType, isValidVpa, toRupeesString, deriveCloudflareRoutes, resolveRuntimeUrls, hashPassword, verifyPassword, signAdminSession, ADMIN_SESSION_COOKIE, ADMIN_SESSION_TTL_MS, clientErrorBody, internalErrorBody, resolveGmailRedirectUri } from '@youpi/common';
 import { PaymentVerificationPipeline } from '@youpi/core';
 import { globalTunnelManager } from '../services/tunnel-manager.js';
 import { formatQrDataUrl } from '../services/whatsapp-berry.service.js';
+import { clientIp, createRateLimiter, AUTH_RATE_LIMITS } from '../rate-limit.js';
 
 function resolveSellingModeAndMethods(body, currentBranding = {}) {
   const inputBranding = body.branding || {};
@@ -81,6 +82,14 @@ function resolveSellingModeAndMethods(body, currentBranding = {}) {
   };
 }
 
+/** Customer record for admin responses: never the password hash or a pending OTP. */
+function withoutCredentials(customer) {
+  if (!customer) return customer;
+  const { passwordHash, otpCode, otpExpiresAt, ...safe } = customer;
+  return safe;
+}
+
+const GMAIL_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 
@@ -93,21 +102,25 @@ function sessionCookie(req, value, maxAgeSeconds) {
  * Admin login from INITIAL_ADMIN_EMAIL / INITIAL_ADMIN_PASSWORD (read once at startup).
  * Every other /api/v1/admin/* route is gated in HttpServer.createServer.
  * @param {HttpServer} server
+ * @param {import('@youpi/db').Database} db
  */
-function registerAdminAuthRoutes(server) {
+function registerAdminAuthRoutes(server, db) {
   const adminEmail = (process.env.INITIAL_ADMIN_EMAIL || '').trim().toLowerCase();
   const adminPasswordHash = process.env.INITIAL_ADMIN_PASSWORD ? hashPassword(process.env.INITIAL_ADMIN_PASSWORD) : null;
-  // shortcut: in-memory, per-client-address failure counter; resets on restart and trusts cf-connecting-ip.
+  // shortcut: in-memory failure lockout per client address; resets on restart.
   const failures = new Map();
+  const isAttemptLimited = createRateLimiter(AUTH_RATE_LIMITS.adminLogin);
 
   server.post('/api/v1/admin/login', async (req, res) => {
     if (!adminEmail || !adminPasswordHash) {
       HttpServer.json(res, 503, { error: 'Admin login is not configured. Set INITIAL_ADMIN_EMAIL and INITIAL_ADMIN_PASSWORD.' });
       return;
     }
-    const clientKey = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || 'unknown');
+    const clientKey = clientIp(req);
     const record = failures.get(clientKey);
-    if (record && record.count >= LOGIN_MAX_FAILURES && Date.now() - record.since < LOGIN_LOCKOUT_MS) {
+    if (isAttemptLimited(clientKey) || (record && record.count >= LOGIN_MAX_FAILURES && Date.now() - record.since < LOGIN_LOCKOUT_MS)) {
+      req.resume();
+      res.setHeader('Retry-After', '60');
       HttpServer.json(res, 429, { error: 'Too many failed logins. Try again later.' });
       return;
     }
@@ -130,6 +143,10 @@ function registerAdminAuthRoutes(server) {
   });
 
   server.post('/api/v1/admin/logout', async (req, res) => {
+    // Revoke this exact token server-side (a copied cookie or Bearer token stops working too).
+    const { jti, exp } = req.adminSession;
+    db.execute('DELETE FROM revoked_admin_sessions WHERE expires_at < ?', [Date.now()]);
+    db.execute('INSERT OR IGNORE INTO revoked_admin_sessions (jti, expires_at) VALUES (?, ?)', [jti, exp]);
     res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
     HttpServer.json(res, 200, { success: true });
   });
@@ -163,7 +180,7 @@ export function registerAdminRoutes(server, ctx) {
       : (ctx.merchantRepo.findById('00000000-0000-0000-0000-000000000001') || ctx.merchantRepo.findAll()[0]);
   };
 
-  registerAdminAuthRoutes(server);
+  registerAdminAuthRoutes(server, ctx.db);
 
   // GET /api/v1/admin/queue
   server.get('/api/v1/admin/queue', async (req, res) => {
@@ -623,7 +640,7 @@ export function registerAdminRoutes(server, ctx) {
       });
       HttpServer.json(res, 200, { success: true, deletedId: account.id });
     } catch (err) {
-      HttpServer.json(res, 400, { error: err.message });
+      HttpServer.json(res, 400, clientErrorBody(err, 'DELETE /api/v1/admin/upi-accounts/:id'));
     }
   });
 
@@ -834,7 +851,8 @@ export function registerAdminRoutes(server, ctx) {
       entityId: merchant.id,
       action: 'ALL_SETTINGS_UPDATED_ATOMIC',
       actorType: AuditActorType.ADMIN,
-      details: { businessName: updated.businessName, upiId: account?.upiId, branding: updated.branding }
+      // Field names only: branding holds Gmail tokens and the tunnel command.
+      details: { businessName: updated.businessName, upiId: account?.upiId, changedBrandingKeys: Object.keys(body.branding || {}) }
     });
 
     HttpServer.json(res, 200, {
@@ -1073,7 +1091,8 @@ export function registerAdminRoutes(server, ctx) {
       entityId: merchant.id,
       action: 'MERCHANT_SETTINGS_UPDATED',
       actorType: AuditActorType.ADMIN,
-      details: updates
+      // Field names only: updates can carry webhookSecret and branding secrets.
+      details: { changedKeys: Object.keys(updates) }
     });
 
     HttpServer.json(res, 200, {
@@ -1271,7 +1290,7 @@ export function registerAdminRoutes(server, ctx) {
         qrCode: qrPayload || qr?.dataUrl || qr?.raw || (typeof qr === 'string' ? qr : null)
       });
     } catch (err) {
-      HttpServer.json(res, 500, { error: err.message });
+      HttpServer.json(res, 500, { success: false, ...internalErrorBody(err, 'admin route') });
     }
   });
 
@@ -1301,7 +1320,7 @@ export function registerAdminRoutes(server, ctx) {
         message: 'Enter this 8-digit pairing code on your phone in WhatsApp > Linked Devices > Link with phone number.'
       });
     } catch (err) {
-      HttpServer.json(res, 500, { success: false, error: err.message });
+      HttpServer.json(res, 500, { success: false, ...internalErrorBody(err, 'admin route') });
     }
   });
 
@@ -1317,7 +1336,7 @@ export function registerAdminRoutes(server, ctx) {
       await berry.disconnect({ cleanSession: true });
       HttpServer.json(res, 200, { success: true, status: 'DISCONNECTED', message: 'WhatsApp session disconnected and credentials wiped.' });
     } catch (err) {
-      HttpServer.json(res, 500, { error: err.message });
+      HttpServer.json(res, 500, { success: false, ...internalErrorBody(err, 'admin route') });
     }
   });
 
@@ -1342,7 +1361,7 @@ export function registerAdminRoutes(server, ctx) {
       const httpCode = result.success ? 200 : 400;
       HttpServer.json(res, httpCode, result);
     } catch (err) {
-      HttpServer.json(res, 500, { success: false, delivered: false, error: err.message });
+      HttpServer.json(res, 500, { success: false, ...internalErrorBody(err, 'admin route') });
     }
   });
 
@@ -1461,7 +1480,7 @@ export function registerAdminRoutes(server, ctx) {
       const status = globalTunnelManager.start(command);
       HttpServer.json(res, 200, { success: true, ...status });
     } catch (err) {
-      HttpServer.json(res, 500, { success: false, error: err.message });
+      HttpServer.json(res, 500, { success: false, ...internalErrorBody(err, 'admin route') });
     }
   });
 
@@ -1478,7 +1497,7 @@ export function registerAdminRoutes(server, ctx) {
     const branding = merchant?.branding || {};
     const gmailConfig = branding.gmailConfig || {};
 
-    const redirectUri = 'https://pay-gmail.gauravtesting.online/oauth/callback';
+    const redirectUri = resolveGmailRedirectUri(branding);
     const hasToken = Boolean(gmailConfig.refreshToken && gmailConfig.refreshToken.trim());
 
     HttpServer.json(res, 200, {
@@ -1521,9 +1540,11 @@ export function registerAdminRoutes(server, ctx) {
       });
       return;
     }
-    const redirectUri = 'https://pay-gmail.gauravtesting.online/oauth/callback';
+    const redirectUri = resolveGmailRedirectUri(branding);
     const scopes = encodeURIComponent('https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/userinfo.email');
-    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scopes}&access_type=offline&prompt=consent&include_granted_scopes=true`;
+    // Signed, 10-minute, one-time state: the observer accepts only callbacks that started here (an admin action).
+    const state = signAdminSession('oauth:gmail', GMAIL_OAUTH_STATE_TTL_MS);
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scopes}&access_type=offline&prompt=consent&include_granted_scopes=true&state=${encodeURIComponent(state)}`;
 
     HttpServer.json(res, 200, {
       success: true,
@@ -1657,7 +1678,7 @@ export function registerAdminRoutes(server, ctx) {
 
     try {
       let profile = null;
-      if (refreshToken === 'mock_token' || refreshToken?.startsWith('test') || clientId?.startsWith('test') || process.env.NODE_ENV === 'test') {
+      if (process.env.NODE_ENV === 'test') {
         profile = { emailAddress: 'test-merchant@gmail.com' };
       } else if (clientId && clientSecret && refreshToken) {
         const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -2304,12 +2325,7 @@ export function registerAdminRoutes(server, ctx) {
         actorId: req.headers['x-admin-id'] || 'ADMIN_USER',
         details: {
           adminIdentity: req.headers['x-admin-id'] || 'ADMIN_USER',
-          customerIdentity: {
-            id: customer.id,
-            name: customer.name,
-            email: customer.email,
-            phone: customer.mobileNumber
-          },
+          customerId: customer.id,
           timestamp: new Date().toISOString(),
           previousStatus: prevStatus,
           newStatus: 'ACTIVE'
@@ -2331,7 +2347,7 @@ export function registerAdminRoutes(server, ctx) {
     HttpServer.json(res, 200, {
       success: true,
       message: `Customer ${customer.name} unbanned. Gateway access restored.`,
-      customer: updated
+      customer: withoutCredentials(updated)
     });
   });
 
@@ -2369,7 +2385,6 @@ export function registerAdminRoutes(server, ctx) {
         details: {
           adminIdentity: req.headers['x-admin-id'] || 'ADMIN_USER',
           customerId,
-          customerName: customer.name,
           reason: 'MANUAL_BAN',
           notes,
           timestamp: new Date().toISOString(),
@@ -2392,7 +2407,7 @@ export function registerAdminRoutes(server, ctx) {
     HttpServer.json(res, 200, {
       success: true,
       message: `Customer ${customer.name} manually banned.`,
-      customer: updated
+      customer: withoutCredentials(updated)
     });
   });
 

@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { GmailPoller, paymentApiAuthHeaders } from './gmail-poller.js';
 import { GmailBrowserAutomator } from './browser-automator.js';
+import { internalErrorBody, clientErrorBody, applySecurityHeaders, verifyAdminSession, resolveGmailRedirectUri } from '@youpi/common';
 
 export class GmailObserverServer {
   /**
@@ -13,21 +14,31 @@ export class GmailObserverServer {
   constructor(options = {}) {
     this.poller = options.poller || new GmailPoller(options);
     this.automator = new GmailBrowserAutomator({ gmailPoller: this.poller });
+    this.usedOauthStates = new Set(); // state jtis already redeemed (each is valid for 10 minutes)
   }
 
   createServer() {
     return http.createServer(async (req, res) => {
+      applySecurityHeaders(res);
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
 
       if (method === 'OPTIONS') {
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type'
         });
         res.end();
+        return;
+      }
+
+      // Through the Cloudflare tunnel (cloudflared adds cf-ray / cf-connecting-ip) only the OAuth callback is public.
+      // Everything else here is internal: only payment-api on this machine calls it.
+      const viaTunnel = Boolean(req.headers['cf-ray'] || req.headers['cf-connecting-ip']);
+      if (viaTunnel && pathname !== '/oauth/callback' && pathname !== '/health') {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Not found');
         return;
       }
 
@@ -52,44 +63,23 @@ export class GmailObserverServer {
         return;
       }
 
-      // GET /oauth/url
-      if (pathname === '/oauth/url') {
-        let clientId = '';
-        const apiBase = (this.poller.apiBaseUrl && !this.poller.apiBaseUrl.includes('gauravtesting.online')) ? this.poller.apiBaseUrl : `http://127.0.0.1:${process.env.PAYMENT_API_PORT || 6100}`;
-        try {
-          const credRes = await fetch(`${apiBase}/api/v1/admin/gmail/credentials`, { headers: paymentApiAuthHeaders() });
-          if (credRes.ok) {
-            const credData = await credRes.json();
-            clientId = credData.clientId || credData.gmailConfig?.clientId || '';
-          }
-        } catch {}
-
-        if (!clientId) {
-          clientId = (this.poller.credentials?.clientId)
-            ? this.poller.credentials.clientId
-            : (process.env.GMAIL_CLIENT_ID || 'mock-youpi-client-id.apps.googleusercontent.com');
-        }
-
-        const finalRedirectUri = 'https://pay-gmail.gauravtesting.online/oauth/callback';
-        const scope = encodeURIComponent('https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/userinfo.email');
-        const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(finalRedirectUri)}&response_type=code&scope=${scope}&access_type=offline&prompt=consent&include_granted_scopes=true`;
-
-        res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*'
-        });
-        res.end(JSON.stringify({ authUrl, redirectUri: finalRedirectUri }));
-        return;
-      }
-
       // GET /oauth/callback (Google OAuth redirect authorization exchange)
       if (pathname === '/oauth/callback') {
+        // Only a consent flow started from the admin dashboard (signed, 10-minute, one-time state) may connect an
+        // inbox; otherwise anyone could connect their own Gmail and feed it fake "credited" emails.
+        const stateClaims = verifyAdminSession(url.searchParams.get('state'));
+        if (!stateClaims || stateClaims.sub !== 'oauth:gmail' || this.usedOauthStates.has(stateClaims.jti)) {
+          res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<h1>This Gmail connection link is not valid</h1><p>Start the connection again from the admin dashboard.</p>');
+          return;
+        }
+        this.usedOauthStates.add(stateClaims.jti);
         const code = url.searchParams.get('code');
         const error = url.searchParams.get('error');
 
         if (error) {
           res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(`<h1>Google OAuth Authorization Error</h1><p>${error}</p>`);
+          res.end(`<h1>Google OAuth Authorization Error</h1><p>${String(error).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`)}</p>`);
           return;
         }
 
@@ -102,6 +92,7 @@ export class GmailObserverServer {
         try {
           let clientId = '';
           let clientSecret = '';
+          let apiRedirectUri = '';
           const apiBase = (this.poller.apiBaseUrl && !this.poller.apiBaseUrl.includes('gauravtesting.online')) ? this.poller.apiBaseUrl : `http://127.0.0.1:${process.env.PAYMENT_API_PORT || 6100}`;
 
           try {
@@ -110,6 +101,7 @@ export class GmailObserverServer {
               const credData = await credRes.json();
               clientId = credData.clientId || credData.gmailConfig?.clientId || '';
               clientSecret = credData.clientSecret || credData.gmailConfig?.clientSecret || '';
+              apiRedirectUri = credData.redirectUri || '';
             }
           } catch (e) {
             console.warn('[Gmail Observer] Failed to fetch credentials from Payment API:', e.message);
@@ -133,8 +125,8 @@ export class GmailObserverServer {
             return;
           }
 
-          const redirectUri = 'https://pay-gmail.gauravtesting.online/oauth/callback';
-          console.log(`[Gmail Observer] Exchanging OAuth code for tokens with Client ID: ${clientId.substring(0, 15)}... and Redirect URI: ${redirectUri}`);
+          const redirectUri = apiRedirectUri || resolveGmailRedirectUri();
+          console.log(`[Gmail Observer] Exchanging OAuth code for tokens (redirect URI: ${redirectUri})`);
 
           const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
             method: 'POST',
@@ -338,7 +330,7 @@ export class GmailObserverServer {
             <head><meta charset="utf-8"><title>OAuth Error</title></head>
             <body style="font-family:sans-serif; background:#090d16; color:#f8fafc; padding:2rem; text-align:center;">
               <h2 style="color:#ef4444;">Google Authorization Failed</h2>
-              <p style="color:#94a3b8;">${err.message}</p>
+              <p style="color:#94a3b8;">${String(err.message).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`)}</p>
               <button onclick="window.close()" style="background:#3b82f6; color:#fff; border:none; padding:0.6rem 1.2rem; border-radius:0.4rem; cursor:pointer;">Close Window</button>
             </body>
             </html>
@@ -354,8 +346,7 @@ export class GmailObserverServer {
           this.automator.autoEnsureConnection().catch(() => {});
         }
         res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*'
+          'Content-Type': 'application/json'
         });
         res.end(JSON.stringify(this.automator.getStatus()));
         return;
@@ -366,13 +357,12 @@ export class GmailObserverServer {
         try {
           const result = await this.automator.autoEnsureConnection();
           res.writeHead(200, {
-            'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*'
+            'Content-Type': 'application/json'
           });
           res.end(JSON.stringify(result));
         } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-          res.end(JSON.stringify({ error: err.message }));
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(clientErrorBody(err, 'gmail-observer')));
         }
         return;
       }
@@ -382,13 +372,12 @@ export class GmailObserverServer {
         try {
           const result = this.automator.launchLoginWindow();
           res.writeHead(200, {
-            'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*'
+            'Content-Type': 'application/json'
           });
           res.end(JSON.stringify(result));
         } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-          res.end(JSON.stringify({ error: err.message }));
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(clientErrorBody(err, 'gmail-observer')));
         }
         return;
       }
@@ -400,30 +389,12 @@ export class GmailObserverServer {
             this.automator.pollInboxEmails().catch(() => {}),
             this.poller.pollCycle().catch(() => {})
           ]);
-          res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ swept: true, source: 'GMAIL', count: this.poller.observedCount + this.automator.emailsObserved }));
         } catch (err) {
-          res.writeHead(500, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-          res.end(JSON.stringify({ error: err.message }));
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(internalErrorBody(err, 'gmail-observer')));
         }
-        return;
-      }
-
-      // POST /process-email (Direct email ingestion / test injection)
-      if (pathname === '/process-email' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => { body += chunk; });
-        req.on('end', async () => {
-          try {
-            const emailData = JSON.parse(body);
-            const result = await this.poller.processEmail(emailData);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true, result }));
-          } catch (err) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
-          }
-        });
         return;
       }
 

@@ -16,9 +16,8 @@ export class AttributionEngine {
     this.ticketRepo = options.ticketRepo;
     this.auditRepo = options.auditRepo;
     this.eventEmitter = options.eventEmitter || { emit: () => {} };
-    const isTestExecution = process.env.NODE_ENV === 'test' ||
-      (process.execArgv && process.execArgv.includes('--test')) ||
-      (process.argv && process.argv.some(a => typeof a === 'string' && a.includes('test')));
+    // Only a real test run skips the grace period (not any path or argument that happens to contain "test").
+    const isTestExecution = process.env.NODE_ENV === 'test' || process.execArgv.includes('--test');
 
     this.gracePeriodMs = options.gracePeriodMs !== undefined
       ? options.gracePeriodMs

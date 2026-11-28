@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserLauncher } from '@youpi/observer-sdk';
+import { BrowserLauncher, observerAuthHeaders } from '@youpi/observer-sdk';
 import { BankEmailParser } from './parser.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -39,7 +39,7 @@ export class GmailBrowserAutomator {
 
   async fetchActivePaymentAmounts() {
     try {
-      const res = await fetch(`${this.apiBaseUrl}/api/v1/pollers/active-window`, { signal: AbortSignal.timeout(1500) });
+      const res = await fetch(`${this.apiBaseUrl}/api/v1/pollers/active-window`, { headers: observerAuthHeaders('gmail-observer'), signal: AbortSignal.timeout(1500) });
       if (res.ok) {
         const data = await res.json();
         return data.sessions || [];

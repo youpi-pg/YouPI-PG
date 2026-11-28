@@ -102,45 +102,68 @@ describe('Coin Top-Up Wallet Demo Store Integration Tests', () => {
     assert.ok(checkoutRes.body.checkoutUrl.includes('/checkout/'));
   });
 
-  test('POST /api/webhook processes signed SUCCESS event and credits wallet coins', async () => {
-    const initialCoins = storeInstance.server.walletCoins;
+  async function createOrder(price, extra = {}) {
+    const res = await request('/api/checkout', { method: 'POST', body: { packName: 'Gamer Pack', price, ...extra } });
+    assert.equal(res.status, 200);
+    return res.body;
+  }
 
-    const payloadObj = {
-      event: 'SUCCESS',
-      paymentId: 'pay_coin_test_123',
-      orderId: 'COIN-ORD-555',
-      amount: '449.00',
-      amountPaise: 44900,
-      currency: 'INR',
-      method: 'UPI',
-      metadata: {
-        coins: 550,
-        packName: 'Gamer Pack'
-      }
-    };
-
+  function signedWebhook(payloadObj) {
     const payloadString = JSON.stringify(payloadObj);
-    const signature = generateHmac(payloadString, storeSecret);
-
-    const hookRes = await request('/api/webhook', {
+    return request('/api/webhook', {
       method: 'POST',
-      headers: {
-        'X-Gateway-Signature': `sha256=${signature}`
-      },
+      headers: { 'X-Gateway-Signature': `sha256=${generateHmac(payloadString, storeSecret)}` },
       body: payloadString
+    });
+  }
+
+  test('POST /api/webhook credits a paid order with the coins the store priced', async () => {
+    const initialCoins = storeInstance.server.walletCoins;
+    const order = await createOrder(449.00);
+
+    const hookRes = await signedWebhook({
+      event: 'SUCCESS', paymentId: order.paymentId, orderId: order.orderId,
+      amount: '449.00', amountPaise: 44900, currency: 'INR', method: 'UPI', metadata: { coins: 999999 }
     });
 
     assert.equal(hookRes.status, 200);
     assert.equal(hookRes.body.credited, true);
-
-    // Verify coins were credited to wallet!
-    assert.equal(storeInstance.server.walletCoins, initialCoins + 550);
-
-    // Verify recorded in ledger
+    assert.equal(storeInstance.server.walletCoins, initialCoins + 449, 'coins come from the store price, not metadata');
     const balanceRes = await request('/api/wallet-balance');
-    assert.equal(balanceRes.body.coins, initialCoins + 550);
-    assert.ok(balanceRes.body.history.length >= 1);
-    assert.equal(balanceRes.body.history[0].orderId, 'COIN-ORD-555');
+    assert.equal(balanceRes.body.history[0].orderId, order.orderId);
+  });
+
+  test('client-sent coins are ignored: paying ₹1 never buys more than 1 coin', async () => {
+    const initialCoins = storeInstance.server.walletCoins;
+    const order = await createOrder(1.00, { coins: 1000000 });
+    await signedWebhook({ event: 'SUCCESS', paymentId: order.paymentId, orderId: order.orderId, amountPaise: 100, method: 'UPI' });
+    assert.equal(storeInstance.server.walletCoins, initialCoins + 1);
+  });
+
+  test('webhooks for unknown orders, short payments or COD never credit coins', async () => {
+    const initialCoins = storeInstance.server.walletCoins;
+    const unknown = await signedWebhook({ event: 'SUCCESS', orderId: 'COIN-ORD-FORGED', amountPaise: 100000, method: 'UPI' });
+    assert.equal(unknown.body.credited, false);
+    assert.equal(unknown.body.reason, 'UNKNOWN_ORDER');
+
+    const order = await createOrder(500.00);
+    const short = await signedWebhook({ event: 'SUCCESS', orderId: order.orderId, amountPaise: 100, method: 'UPI' });
+    assert.equal(short.body.reason, 'NOT_PAID');
+    const cod = await signedWebhook({ event: 'SUCCESS', orderId: order.orderId, amountPaise: 50000, method: 'COD' });
+    assert.equal(cod.body.reason, 'NOT_PAID', 'cash on delivery is not payment for digital coins');
+    assert.equal(storeInstance.server.walletCoins, initialCoins);
+  });
+
+  test('POST /api/verify-payment credits nothing until the gateway reports the order paid', async () => {
+    const initialCoins = storeInstance.server.walletCoins;
+    const forged = await request('/api/verify-payment', { method: 'POST', body: { orderId: 'x', coins: 99999 } });
+    assert.equal(forged.status, 404);
+
+    const order = await createOrder(300.00);
+    const unpaid = await request('/api/verify-payment', { method: 'POST', body: { orderId: order.orderId, coins: 99999 } });
+    assert.equal(unpaid.status, 402);
+    assert.equal(unpaid.body.success, false);
+    assert.equal(storeInstance.server.walletCoins, initialCoins);
   });
 
   test('POST /api/webhook rejects fraudulent signature', async () => {
@@ -275,39 +298,22 @@ describe('Coin Top-Up Wallet Demo Store Integration Tests', () => {
     assert.ok(res.body.includes('Try Again'));
   });
 
-  test('POST /api/verify-payment credits coins directly from popup drawer and prevents duplicates', async () => {
+  test('POST /api/verify-payment credits a gateway-confirmed order once', async () => {
     const initialCoins = storeInstance.server.walletCoins;
-    const orderId = `COIN-ORD-POPUP-${Date.now()}`;
+    const order = await createOrder(100.00);
+    // The gateway verified the UPI payment (normally done by the bank-SMS observers).
+    testDb.execute("UPDATE payment_sessions SET status = 'SUCCESS', method = 'UPI' WHERE id = ?", [order.paymentId]);
 
-    // 1. Initial verification call
-    const verifyRes = await request('/api/verify-payment', {
-      method: 'POST',
-      body: {
-        orderId,
-        coins: 100,
-        packName: 'Starter Pack'
-      }
-    });
-
+    const verifyRes = await request('/api/verify-payment', { method: 'POST', body: { orderId: order.orderId, coins: 99999 } });
     assert.equal(verifyRes.status, 200);
     assert.equal(verifyRes.body.success, true);
-    assert.equal(verifyRes.body.coins, initialCoins + 100);
+    assert.equal(verifyRes.body.credited, 100);
     assert.equal(storeInstance.server.walletCoins, initialCoins + 100);
 
-    // 2. Duplicate call must be idempotent
-    const dupRes = await request('/api/verify-payment', {
-      method: 'POST',
-      body: {
-        orderId,
-        coins: 100,
-        packName: 'Starter Pack'
-      }
-    });
-
+    const dupRes = await request('/api/verify-payment', { method: 'POST', body: { orderId: order.orderId } });
     assert.equal(dupRes.status, 200);
-    assert.equal(dupRes.body.success, true);
-    assert.equal(dupRes.body.message, 'Already credited');
-    assert.equal(storeInstance.server.walletCoins, initialCoins + 100);
+    assert.equal(dupRes.body.credited, 0);
+    assert.equal(storeInstance.server.walletCoins, initialCoins + 100, 'a second call never credits again');
   });
 
   test('GET /order-success renders verified payment page with parameters', async () => {

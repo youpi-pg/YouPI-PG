@@ -1,18 +1,32 @@
 import http from 'node:http';
 import { URL } from 'node:url';
-import { readAdminSession } from '@youpi/common';
+import { readAdminSession, internalErrorBody, applySecurityHeaders, resolveAllowedOrigins } from '@youpi/common';
 
 const ADMIN_PREFIX = '/api/v1/admin/';
 const PUBLIC_ADMIN_PATHS = new Set(['/api/v1/admin/login']);
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+// Observer service tokens (sub "service:*") may only read/save the Gmail credentials, never run the admin API.
+const SERVICE_ADMIN_PATHS = new Set(['/api/v1/admin/gmail/credentials']);
+const CORS_METHODS_AND_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Device-Id, X-Timestamp, X-Signature'
 };
 
-// Admin routes are same-origin only (merchant-admin proxies them), so they never get wildcard CORS.
-function corsHeadersFor(url = '') {
-  return url.startsWith(ADMIN_PREFIX) ? {} : CORS_HEADERS;
+/**
+ * CORS for browser calls from merchant sites (the youpi.js SDK creates payments cross-origin).
+ * Only origins in ALLOWED_ORIGINS are reflected; "*" there opts into public. Unset: public in development,
+ * none in production (where the API refuses to start without it). Admin routes are same-origin only.
+ * Credentials are never allowed cross-origin, which is what keeps the cookie session CSRF-safe.
+ */
+function corsHeadersFor(url = '', origin = '') {
+  if (url.startsWith(ADMIN_PREFIX)) return {};
+  const allowed = resolveAllowedOrigins();
+  if (allowed.includes('*') || (allowed.length === 0 && process.env.NODE_ENV !== 'production')) {
+    return { 'Access-Control-Allow-Origin': '*', ...CORS_METHODS_AND_HEADERS };
+  }
+  if (origin && allowed.includes(origin)) {
+    return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin', ...CORS_METHODS_AND_HEADERS };
+  }
+  return {};
 }
 
 /**
@@ -90,7 +104,7 @@ export class HttpServer {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
-      ...corsHeadersFor(res.req?.url)
+      ...corsHeadersFor(res.req?.url, res.req?.headers.origin)
     });
 
     res.write('event: connected\ndata: {"status":"connected"}\n\n');
@@ -128,7 +142,7 @@ export class HttpServer {
     );
     res.writeHead(statusCode, {
       'Content-Type': 'application/json',
-      ...corsHeadersFor(res.req?.url)
+      ...corsHeadersFor(res.req?.url, res.req?.headers.origin)
     });
     res.end(jsonStr);
   }
@@ -165,9 +179,10 @@ export class HttpServer {
    */
   createServer() {
     return http.createServer(async (req, res) => {
+      applySecurityHeaders(res);
       // Handle CORS preflight
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, corsHeadersFor(req.url));
+        res.writeHead(204, corsHeadersFor(req.url, req.headers.origin));
         res.end();
         return;
       }
@@ -181,6 +196,11 @@ export class HttpServer {
         if (!req.adminSession) {
           req.resume(); // drain any body so keep-alive sockets stay usable
           HttpServer.json(res, 401, { error: 'Admin login required' });
+          return;
+        }
+        if (req.adminSession.sub.startsWith('service:') && !SERVICE_ADMIN_PATHS.has(pathname)) {
+          req.resume();
+          HttpServer.json(res, 403, { error: 'Not allowed for service tokens' });
           return;
         }
       }
@@ -199,8 +219,7 @@ export class HttpServer {
             try {
               await route.handler(req, res, params);
             } catch (err) {
-              console.error(`Route Error [${method} ${pathname}]:`, err);
-              HttpServer.json(res, 500, { error: err.message || 'Internal Server Error' });
+              HttpServer.json(res, 500, internalErrorBody(err, `${method} ${pathname}`));
             }
             return;
           }

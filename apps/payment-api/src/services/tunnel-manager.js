@@ -5,6 +5,11 @@ import { EventEmitter } from 'node:events';
  * Cloudflare Tunnel Process Manager
  * Manages running user-provided cloudflared commands in the background with live log streaming.
  */
+
+/** Hides the cloudflared tunnel token in anything that is logged or returned to the admin UI. */
+function maskTunnelCommand(command) {
+  return command ? String(command).replace(/(--token[\s=]+)\S+/g, '$1[REDACTED]') : command;
+}
 export class TunnelManager extends EventEmitter {
   constructor() {
     super();
@@ -32,7 +37,7 @@ export class TunnelManager extends EventEmitter {
   getStatus() {
     return {
       status: this.status,
-      command: this.command,
+      command: maskTunnelCommand(this.command),
       pid: this.pid,
       startedAt: this.startedAt,
       isRunning: this.status === 'RUNNING' || this.status === 'STARTING',
@@ -53,7 +58,7 @@ export class TunnelManager extends EventEmitter {
     this.command = trimmed;
     this.status = 'STARTING';
     this.startedAt = new Date().toISOString();
-    this.appendLog(`[TunnelManager] Launching tunnel command: ${trimmed}`);
+    this.appendLog(`[TunnelManager] Launching tunnel command: ${maskTunnelCommand(trimmed)}`);
 
     try {
       // Execute via shell (cmd.exe on Windows / sh on Unix) so tokens, flags, and paths execute cleanly

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PaymentStatus } from '@youpi/common';
+import { PaymentStatus, assertRequiredEnv, resolveBindHost, setAdminSessionRevocationCheck } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,6 +52,7 @@ export function createPaymentApp(customDb = null, options = {}) {
   const db = customDb || getDatabase();
   ensureDatabaseInitialized(db);
   const { defaultMerchant } = runMigrations(db);
+  setAdminSessionRevocationCheck(jti => Boolean(db.queryOne('SELECT 1 AS revoked FROM revoked_admin_sessions WHERE jti = ?', [jti])));
   const isCustom = !!customDb;
   const whatsappBerryService = options.whatsappBerryService || (isCustom ? new WhatsAppBerryService({
     sessionId: 'test_berry_session',
@@ -461,12 +462,18 @@ export function createPaymentApp(customDb = null, options = {}) {
   };
 }
 
+const MIN_ADMIN_PASSWORD_LENGTH = 12;
+
 export function startServer(port = null, customDb = null) {
+  assertRequiredEnv('Payment API', ['JWT_SECRET', 'INITIAL_ADMIN_EMAIL', 'INITIAL_ADMIN_PASSWORD', 'ANDROID_ENROLLMENT_SECRET', 'ALLOWED_ORIGINS']);
+  if (process.env.NODE_ENV === 'production' && String(process.env.INITIAL_ADMIN_PASSWORD).length < MIN_ADMIN_PASSWORD_LENGTH) {
+    throw new Error(`[Payment API] Refusing to start: INITIAL_ADMIN_PASSWORD must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters.`);
+  }
   const finalPort = port || Number(process.env.PAYMENT_API_PORT || 6100);
   const app = createPaymentApp(customDb);
 
   return new Promise(resolve => {
-    const instance = app.rawServer.listen(finalPort, () => {
+    const instance = app.rawServer.listen(finalPort, resolveBindHost(), () => {
       console.log(`[Payment API] Server listening on port ${finalPort}`);
       resolve({
         app,

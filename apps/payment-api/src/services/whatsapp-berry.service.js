@@ -5,6 +5,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { generateQrSvg } from '@youpi/core';
 
 const __filename = fileURLToPath(import.meta.url);
+
+/** Logs only the last 4 digits of a phone number or WhatsApp JID. */
+function maskPhone(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits ? `****${digits.slice(-4)}` : 'unknown';
+}
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../../../..');
 
@@ -149,13 +155,13 @@ export class WhatsAppBerryService extends EventEmitter {
         if (meta.status === 'CONNECTED' && meta.phoneNumber && hasCreds) {
           this.phoneNumber = meta.phoneNumber;
           this.status = 'CONNECTED';
-          console.log(`[WhatsAppBerryService] Restored WhatsApp session for ${this.phoneNumber} (Session: ${this.sessionId})`);
+          console.log(`[WhatsAppBerryService] Restored WhatsApp session for ${maskPhone(this.phoneNumber)} (Session: ${this.sessionId})`);
 
           // Auto-resume live WhatsApp socket connection on startup if not in unit tests
           if (process.env.NODE_ENV !== 'test') {
             setImmediate(() => {
               if (!this.client && !this.isInitializing) {
-                console.log(`[WhatsAppBerryService] Auto-connecting saved WhatsApp session (${this.phoneNumber})...`);
+                console.log(`[WhatsAppBerryService] Auto-connecting saved WhatsApp session (${maskPhone(this.phoneNumber)})...`);
                 this.initialize().catch(err => {
                   console.warn(`[WhatsAppBerryService] Auto-initialize session notice: ${err.message}`);
                 });
@@ -375,7 +381,7 @@ export class WhatsAppBerryService extends EventEmitter {
       this.pairingCode = code;
       this.pairingPhone = phoneNumber;
       this.status = 'PAIRING_CODE_READY';
-      console.log(`[WhatsAppBerryService] WhatsApp 8-digit Pairing Code generated: ${code} for phone ${phoneNumber}`);
+      console.log(`[WhatsAppBerryService] WhatsApp pairing code generated for ${maskPhone(phoneNumber)}`);
       this.emit('pairing_code', { code, phoneNumber });
       this.emit('status', this.status);
     });
@@ -410,7 +416,7 @@ export class WhatsAppBerryService extends EventEmitter {
         }, null, 2));
       } catch {}
 
-      console.log(`[WhatsAppBerryService] WhatsApp BerryProtocol CONNECTED as ${this.phoneNumber || 'Linked Device'}!`);
+      console.log(`[WhatsAppBerryService] WhatsApp BerryProtocol CONNECTED as ${this.phoneNumber ? maskPhone(this.phoneNumber) : 'Linked Device'}!`);
       this.emit('ready', {
         phoneNumber: this.phoneNumber,
         platform: 'BerryProtocol v0.1.10',
@@ -443,7 +449,7 @@ export class WhatsAppBerryService extends EventEmitter {
         if (this.shouldKeepPairingAlive !== false && this.phoneNumber) {
           clearTimeout(this.reconnectTimer);
           this.reconnectTimer = setTimeout(() => {
-            console.log(`[WhatsAppBerryService] Auto-reconnecting transient WhatsApp session (${this.phoneNumber || this.sessionId})...`);
+            console.log(`[WhatsAppBerryService] Auto-reconnecting transient WhatsApp session (${this.sessionId})...`);
             this.initialize().catch(err => {
               console.warn(`[WhatsAppBerryService] Auto-reconnect retry notice: ${err.message}`);
             });
@@ -621,13 +627,12 @@ export class WhatsAppBerryService extends EventEmitter {
    * Dispatches WhatsApp OTP message via BerryProtocol
    * @param {string} to 10-digit or full phone number
    * @param {string} otpCode 6-digit verification code
-   * @param {string} [customerName]
    */
-  async sendOtp(to, otpCode, customerName = '') {
-    const greeting = customerName ? `Hello *${customerName}*!` : 'Hello!';
+  async sendOtp(to, otpCode) {
+    // No customer name: WhatsApp only needs the number and the code.
     const message =
       `🔐 *YOUPI PG Verification Code*\n\n` +
-      `${greeting} Your one-time login OTP is: *${otpCode}*\n\n` +
+      `Your one-time login OTP is: *${otpCode}*\n\n` +
       `⏱ _Valid for 5 minutes. Do not share this code with anyone._\n\n` +
       `— *YOUPI PG Secure Payments*`;
 
@@ -646,7 +651,7 @@ export class WhatsAppBerryService extends EventEmitter {
 
     // Unit test safeguard: If unit test running without forceRealDispatch, simulate dispatch
     if (isDummy || (process.env.NODE_ENV === 'test' && !this.forceRealDispatch)) {
-      console.log(`[WhatsAppBerryService] Test guardrail: Simulated OTP message to ${to}`);
+      console.log(`[WhatsAppBerryService] Test guardrail: Simulated OTP message to ${maskPhone(to)}`);
       return {
         success: true,
         delivered: true,
@@ -657,7 +662,7 @@ export class WhatsAppBerryService extends EventEmitter {
     }
 
     if (this.isSimulatedMode) {
-      console.log(`[WhatsAppBerryService] Simulated WhatsApp message to ${to}: "${message.slice(0, 50)}..."`);
+      console.log(`[WhatsAppBerryService] Simulated WhatsApp message to ${maskPhone(to)}`);
       return {
         success: true,
         delivered: true,
@@ -683,7 +688,7 @@ export class WhatsAppBerryService extends EventEmitter {
     }
 
     if (!this.client || this.status !== 'CONNECTED') {
-      console.warn(`[WhatsAppBerryService] WhatsApp BerryProtocol not connected (Status: ${this.status}). Message logged for ${to}.`);
+      console.warn(`[WhatsAppBerryService] WhatsApp BerryProtocol not connected (Status: ${this.status}). Message not sent to ${maskPhone(to)}.`);
       return {
         success: false,
         delivered: false,
@@ -711,7 +716,7 @@ export class WhatsAppBerryService extends EventEmitter {
         throw new Error('No compatible BerryProtocol message sending method available');
       }
 
-      console.log(`[WhatsAppBerryService] Outbound WhatsApp message delivered to ${jid} (ID: ${result?.id || 'sent'})`);
+      console.log(`[WhatsAppBerryService] Outbound WhatsApp message delivered to ${maskPhone(jid)} (ID: ${result?.id || 'sent'})`);
       return {
         success: true,
         delivered: true,
@@ -720,7 +725,7 @@ export class WhatsAppBerryService extends EventEmitter {
         result
       };
     } catch (err) {
-      console.error(`[WhatsAppBerryService] Failed to send message to ${to}: ${err.message}`);
+      console.error(`[WhatsAppBerryService] Failed to send message to ${maskPhone(to)}: ${err.message}`);
       if (err.message && (err.message.includes('Connection Closed') || err.message.includes('closed') || err.message.includes('socket'))) {
         this.status = 'DISCONNECTED';
         this.emit('status', this.status);

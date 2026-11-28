@@ -1,4 +1,4 @@
-import { PaymentObserverClient } from '@youpi/observer-sdk';
+import { PaymentObserverClient, observerAuthHeaders } from '@youpi/observer-sdk';
 import { BankSmsParser } from './sms-parser.js';
 
 export class SmsObserverService {
@@ -26,7 +26,7 @@ export class SmsObserverService {
 
   async resolveActiveReceivingAccount() {
     try {
-      const res = await fetch(`${this.apiBaseUrl}/api/v1/pollers/active-window`, { signal: AbortSignal.timeout(1000) });
+      const res = await fetch(`${this.apiBaseUrl}/api/v1/pollers/active-window`, { headers: observerAuthHeaders('sms-observer'), signal: AbortSignal.timeout(1000) });
       if (res.ok) {
         const data = await res.json();
         if (data.sessions && data.sessions.length > 0) {

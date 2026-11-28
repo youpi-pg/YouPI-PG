@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpServer } from '../server.js';
 import { ObservationNormalizer, BankSmsParser, BankEmailParser, generateQrSvg } from '@youpi/core';
-import { toRupeesString, toPaise, verifyHmac, resolveRuntimeUrls, requireSecret } from '@youpi/common';
+import { toRupeesString, toPaise, verifyHmac, resolveRuntimeUrls, requireSecret, readAdminSession, clientErrorBody } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +27,10 @@ export function registerPollerRoutes(server, ctx) {
 
   // GET /api/v1/pollers/active-window (Enables deep intelligent DOM scanning for active amounts and dual-layer verification)
   server.get('/api/v1/pollers/active-window', async (req, res) => {
+    if (!readAdminSession(req.headers)) {
+      HttpServer.json(res, 401, { error: 'Observer authentication required' });
+      return;
+    }
     const activeSessions = ctx.db.query(`
       SELECT id, order_id, receiving_account_id, amount_paise, status, verification_level, expires_at, processing_expires_at, completed_at
       FROM payment_sessions
@@ -55,6 +59,12 @@ export function registerPollerRoutes(server, ctx) {
 
   // POST /api/v1/pollers/events (Universal Observation Ingest for Gmail / SMS 2-Layer Observers)
   server.post('/api/v1/pollers/events', async (req, res) => {
+    // Only our Gmail/SMS observers may report bank credits: an open endpoint would let anyone mark a payment paid.
+    if (!readAdminSession(req.headers)) {
+      req.resume();
+      HttpServer.json(res, 401, { error: 'Observer authentication required' });
+      return;
+    }
     const body = await HttpServer.parseBody(req);
 
     if (!body.receivingAccountId || !body.source) {
@@ -138,7 +148,7 @@ export function registerPollerRoutes(server, ctx) {
       });
     } catch (err) {
       console.error('[Poller Ingest Error]:', err.message);
-      HttpServer.json(res, 400, { error: err.message });
+      HttpServer.json(res, 400, clientErrorBody(err, 'observation ingest'));
     }
   });
 
@@ -231,11 +241,15 @@ export function registerPollerRoutes(server, ctx) {
       return;
     }
 
-    // Verify HMAC Signature & Replay Drift Protection if headers are present
+    // HMAC signature and replay window are mandatory: a device id alone must never be enough to report a credit.
     const timestampStr = req.headers['x-timestamp'];
     const signature = req.headers['x-signature'];
+    if (!timestampStr || !signature || !device.signing_key_hash) {
+      HttpServer.json(res, 401, { error: 'Signed request required (X-Timestamp and X-Signature).' });
+      return;
+    }
 
-    if (timestampStr && signature && device.signing_key_hash) {
+    {
       const ts = Number(timestampStr);
       const now = Date.now();
       if (isNaN(ts) || Math.abs(now - ts) > 60000) {
@@ -362,7 +376,7 @@ export function registerPollerRoutes(server, ctx) {
       });
     } catch (err) {
       console.error('[Android SMS Ingest Error]:', err.message);
-      HttpServer.json(res, 400, { error: err.message });
+      HttpServer.json(res, 400, clientErrorBody(err, 'observation ingest'));
     }
   };
 
@@ -531,8 +545,7 @@ export function registerPollerRoutes(server, ctx) {
     res.writeHead(200, {
       'Content-Type': 'application/vnd.android.package-archive',
       'Content-Disposition': 'attachment; filename="youpi-sms-gateway.apk"',
-      'Content-Length': stat.size,
-      'Access-Control-Allow-Origin': '*'
+      'Content-Length': stat.size
     });
     fs.createReadStream(foundPath).pipe(res);
   };

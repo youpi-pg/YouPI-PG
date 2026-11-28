@@ -1,4 +1,5 @@
 import { test, describe } from 'node:test';
+import { internalErrorBody, clientErrorBody, assertRequiredEnv, signAdminSession } from '../index.js';
 import assert from 'node:assert/strict';
 import {
   toPaise,
@@ -82,7 +83,8 @@ describe('@youpi/common Unit Tests', () => {
     test('hashes and verifies passwords securely', () => {
       const pass = 'CorrectHorseBatteryStaple!42';
       const hash = hashPassword(pass);
-      assert.ok(hash.startsWith('100000:'));
+      assert.ok(hash.startsWith('scrypt$'), 'new hashes use scrypt');
+      assert.equal(verifyPassword(pass, null), false, 'customers without a password never match');
 
       assert.equal(verifyPassword(pass, hash), true);
       assert.equal(verifyPassword('WrongPassword', hash), false);
@@ -268,6 +270,48 @@ describe('@youpi/common Unit Tests', () => {
         assert.match(first, /^[0-9a-f]{64}$/);
         assert.equal(requireSecret('YOUPI_TEST_SECRET_C'), first);
       });
+    });
+  });
+
+  describe('Deploy safety helpers', () => {
+    test('5xx bodies are generic with a correlation id', () => {
+      const body = internalErrorBody(new Error('SELECT * FROM customers failed at /srv/app/db.js'), 'test');
+      assert.equal(body.error, 'Internal Server Error');
+      assert.match(body.errorId, /^[0-9a-f-]{36}$/);
+      assert.ok(!JSON.stringify(body).includes('/srv/app'));
+    });
+
+    test('4xx bodies keep our validation messages but hide runtime errors', () => {
+      assert.deepEqual(clientErrorBody(new Error('A valid email address is required.'), 'test'), { error: 'A valid email address is required.' });
+      const dbError = Object.assign(new Error('UNIQUE constraint failed: customers.email'), { code: 'ERR_SQLITE_ERROR' });
+      const body = clientErrorBody(dbError, 'test');
+      assert.equal(body.error, 'The request could not be processed.');
+      assert.ok(body.errorId);
+    });
+
+    test('a short JWT_SECRET is refused in production', () => {
+      const saved = { NODE_ENV: process.env.NODE_ENV, JWT_SECRET: process.env.JWT_SECRET };
+      try {
+        process.env.NODE_ENV = 'production';
+        process.env.JWT_SECRET = 'short-secret';
+        assert.throws(() => signAdminSession('admin'), /at least 32 characters/);
+      } finally {
+        process.env.NODE_ENV = saved.NODE_ENV;
+        if (saved.JWT_SECRET === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = saved.JWT_SECRET;
+      }
+    });
+
+    test('production refuses to start without required variables', () => {
+      const saved = { NODE_ENV: process.env.NODE_ENV, YOUPI_TEST_REQUIRED: process.env.YOUPI_TEST_REQUIRED };
+      try {
+        delete process.env.YOUPI_TEST_REQUIRED;
+        process.env.NODE_ENV = 'production';
+        assert.throws(() => assertRequiredEnv('Test', ['YOUPI_TEST_REQUIRED']), /Refusing to start: set YOUPI_TEST_REQUIRED/);
+        process.env.NODE_ENV = 'development';
+        assert.deepEqual(assertRequiredEnv('Test', ['YOUPI_TEST_REQUIRED']), ['YOUPI_TEST_REQUIRED']);
+      } finally {
+        process.env.NODE_ENV = saved.NODE_ENV;
+      }
     });
   });
 });

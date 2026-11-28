@@ -1,9 +1,10 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { YoupiPaymentClient } from '@youpi/merchant-sdk';
-import { requireSecret } from '@youpi/common';
+import { requireSecret, internalErrorBody, clientErrorBody, applySecurityHeaders, toPaise } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,6 +17,15 @@ if (!process.env.BASE_PAYMENT_API_URL && typeof process.loadEnvFile === 'functio
       process.loadEnvFile(rootEnv);
     }
   } catch {}
+}
+
+
+/**
+ * Query values shown on the order pages land in HTML and inside '...' script strings, so every character that
+ * could end either (or act as a replaceAll pattern) becomes an entity.
+ */
+function pageText(value) {
+  return String(value).replace(/[&<>"'\\$`]/g, ch => `&#${ch.charCodeAt(0)};`);
 }
 
 export class CoinWalletStoreServer {
@@ -41,6 +51,9 @@ export class CoinWalletStoreServer {
     // In-memory persistent wallet balance & ledger for demo store
     this.walletCoins = 50; // default starting balance
     this.transactionHistory = [];
+    // Orders this server created: orderId -> { paymentId, amountPaise, coins, packName }. The price and coins
+    // live here, never in anything the browser or the payment metadata can change.
+    this.orders = new Map();
 
     this.storeHtml = fs.readFileSync(path.join(__dirname, 'store.html'), 'utf8');
     this.walletHtml = fs.readFileSync(path.join(__dirname, 'wallet.html'), 'utf8');
@@ -62,15 +75,43 @@ export class CoinWalletStoreServer {
     });
   }
 
+  /**
+   * Credits an order only when the gateway reports it paid in full by UPI. COD is "pay later", so it never
+   * unlocks digital coins; the amount must match what this server charged for the order.
+   * @param {string} orderId
+   * @param {{ status?: string, event?: string, method?: string, amountPaise?: string | number, orderId?: string }} payment
+   * @returns {{ credited: boolean, reason?: string, coins?: number, packName?: string }}
+   */
+  creditVerifiedOrder(orderId, payment) {
+    const order = this.orders.get(orderId);
+    if (!order) return { credited: false, reason: 'UNKNOWN_ORDER' };
+    if (this.transactionHistory.some(t => t.orderId === orderId)) return { credited: false, reason: 'ALREADY_CREDITED' };
+    const isPaid = (payment.status || payment.event) === 'SUCCESS'
+      && payment.method !== 'COD'
+      && payment.orderId === orderId
+      && Number(payment.amountPaise) === order.amountPaise;
+    if (!isPaid) return { credited: false, reason: 'NOT_PAID' };
+    this.creditCoins(orderId, order.coins, order.packName);
+    return { credited: true, coins: order.coins, packName: order.packName };
+  }
+
   createServer() {
     return http.createServer(async (req, res) => {
+      // Proxied checkout pages keep the checkout portal's own headers (they must be embeddable here).
+      const isProxiedToCheckout = /^\/(checkout|icons\/)/.test(new URL(req.url, 'http://localhost').pathname);
+      if (!isProxiedToCheckout) applySecurityHeaders(res, {
+        csp: {
+          'style-src': "'self' 'unsafe-inline' https://fonts.googleapis.com",
+          'font-src': "'self' data: https://fonts.gstatic.com",
+          'frame-src': `'self' ${new URL(process.env.BASE_CHECKOUT_URL || 'http://localhost:7000').origin}`
+        }
+      });
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
       const method = req.method.toUpperCase();
 
       if (method === 'OPTIONS') {
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type, X-Gateway-Signature, X-Gateway-Event'
         });
@@ -109,8 +150,7 @@ export class CoinWalletStoreServer {
         if (fs.existsSync(sdkPath)) {
           res.writeHead(200, {
             'Content-Type': 'application/javascript; charset=utf-8',
-            'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
-            'Access-Control-Allow-Origin': '*'
+            'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
           });
           res.end(fs.readFileSync(sdkPath, 'utf8'));
           return;
@@ -122,8 +162,7 @@ export class CoinWalletStoreServer {
         const openApiPath = path.resolve(__dirname, '../../../openapi.yaml');
         if (fs.existsSync(openApiPath)) {
           res.writeHead(200, {
-            'Content-Type': 'text/yaml; charset=utf-8',
-            'Access-Control-Allow-Origin': '*'
+            'Content-Type': 'text/yaml; charset=utf-8'
           });
           res.end(fs.readFileSync(openApiPath, 'utf8'));
           return;
@@ -139,7 +178,8 @@ export class CoinWalletStoreServer {
           path: req.url,
           method: req.method,
           headers: {
-            ...req.headers,
+            // visitors must not claim to be our server-side render
+            ...Object.fromEntries(Object.entries(req.headers).filter(([name]) => name !== 'x-internal-render')),
             host: `localhost:${portalPort}`,
             'x-forwarded-host': req.headers.host || '',
             'x-forwarded-proto': req.headers['x-forwarded-proto'] || 'http'
@@ -152,7 +192,7 @@ export class CoinWalletStoreServer {
         proxyReq.on('error', (err) => {
           if (!res.headersSent) {
             res.writeHead(502, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Checkout Portal unavailable', details: err.message }));
+            res.end(JSON.stringify({ error: 'Checkout Portal unavailable' }));
           }
         });
 
@@ -170,7 +210,8 @@ export class CoinWalletStoreServer {
             path: req.url,
             method: req.method,
             headers: {
-              ...req.headers,
+              // visitors must not claim to be our server-side render
+              ...Object.fromEntries(Object.entries(req.headers).filter(([name]) => name !== 'x-internal-render')),
               host: `${parsedGateway.hostname}:${parsedGateway.port}`,
               'x-forwarded-host': req.headers.host || '',
               'x-forwarded-proto': req.headers['x-forwarded-proto'] || 'http'
@@ -183,7 +224,7 @@ export class CoinWalletStoreServer {
           proxyReq.on('error', (err) => {
             if (!res.headersSent) {
               res.writeHead(502, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: 'Payment Gateway API unavailable', details: err.message }));
+              res.end(JSON.stringify({ error: 'Payment Gateway API unavailable' }));
             }
           });
 
@@ -191,7 +232,7 @@ export class CoinWalletStoreServer {
           return;
         } catch (err) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Failed to proxy payment API', details: err.message }));
+          res.end(JSON.stringify({ error: 'Failed to proxy payment API' }));
           return;
         }
       }
@@ -227,10 +268,10 @@ export class CoinWalletStoreServer {
       // GET /order-success or /success
       if ((pathname === '/order-success' || pathname === '/success') && (method === 'GET' || method === 'HEAD')) {
         try { this.orderSuccessHtml = fs.readFileSync(path.join(__dirname, 'order-success.html'), 'utf8'); } catch {}
-        const orderId = url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO';
-        const amount = url.searchParams.get('amount') || '499.00';
-        const utr = url.searchParams.get('utr') || url.searchParams.get('bankRef') || '123456789012';
-        const mode = url.searchParams.get('mode') || url.searchParams.get('payment_mode') || 'UPI';
+        const orderId = pageText(url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO');
+        const amount = pageText(url.searchParams.get('amount') || '499.00');
+        const utr = pageText(url.searchParams.get('utr') || url.searchParams.get('bankRef') || '123456789012');
+        const mode = pageText(url.searchParams.get('mode') || url.searchParams.get('payment_mode') || 'UPI');
         const timestamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 
         let rendered = this.orderSuccessHtml
@@ -252,8 +293,8 @@ export class CoinWalletStoreServer {
       // GET /order-failed or /failed
       if ((pathname === '/order-failed' || pathname === '/failed') && (method === 'GET' || method === 'HEAD')) {
         try { this.orderFailedHtml = fs.readFileSync(path.join(__dirname, 'order-failed.html'), 'utf8'); } catch {}
-        const orderId = url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO';
-        const reason = url.searchParams.get('reason') || 'Transaction verification timed out or declined.';
+        const orderId = pageText(url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO');
+        const reason = pageText(url.searchParams.get('reason') || 'Transaction verification timed out or declined.');
         let rendered = this.orderFailedHtml
           .replaceAll('{{ORDER_ID}}', orderId)
           .replaceAll('ORDER-#', orderId)
@@ -271,7 +312,7 @@ export class CoinWalletStoreServer {
       // GET /order-suspicious or /suspicious
       if ((pathname === '/order-suspicious' || pathname === '/suspicious') && (method === 'GET' || method === 'HEAD')) {
         try { this.orderSuspiciousHtml = fs.readFileSync(path.join(__dirname, 'order-suspicious.html'), 'utf8'); } catch {}
-        const orderId = url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO';
+        const orderId = pageText(url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO');
         let rendered = this.orderSuspiciousHtml.replaceAll('{{ORDER_ID}}', orderId);
 
         res.writeHead(200, {
@@ -286,7 +327,7 @@ export class CoinWalletStoreServer {
       // GET /order-expired or /expired
       if ((pathname === '/order-expired' || pathname === '/expired') && (method === 'GET' || method === 'HEAD')) {
         try { this.orderExpiredHtml = fs.readFileSync(path.join(__dirname, 'order-expired.html'), 'utf8'); } catch {}
-        const orderId = url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO';
+        const orderId = pageText(url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO');
         let rendered = this.orderExpiredHtml.replaceAll('{{ORDER_ID}}', orderId);
 
         res.writeHead(200, {
@@ -301,7 +342,7 @@ export class CoinWalletStoreServer {
       // GET /order-cancelled or /cancelled
       if ((pathname === '/order-cancelled' || pathname === '/cancelled') && (method === 'GET' || method === 'HEAD')) {
         try { this.orderCancelledHtml = fs.readFileSync(path.join(__dirname, 'order-cancelled.html'), 'utf8'); } catch {}
-        const orderId = url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO';
+        const orderId = pageText(url.searchParams.get('order_id') || url.searchParams.get('orderId') || 'ORDER-DEMO');
         let rendered = this.orderCancelledHtml.replaceAll('{{ORDER_ID}}', orderId);
 
         res.writeHead(200, {
@@ -316,8 +357,7 @@ export class CoinWalletStoreServer {
       // GET /api/wallet-balance
       if (pathname === '/api/wallet-balance' && method === 'GET') {
         res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*'
+          'Content-Type': 'application/json'
         });
         res.end(JSON.stringify({
           coins: this.walletCoins,
@@ -340,8 +380,10 @@ export class CoinWalletStoreServer {
               res.end(JSON.stringify({ error: 'Minimum top-up amount is ₹1.00' }));
               return;
             }
-            const orderId = `COIN-ORD-${Date.now()}`;
+            const orderId = `COIN-ORD-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
             const amountStr = price.toFixed(2);
+            const coins = Math.floor(price); // store pricing: 1 coin per ₹1, whatever the browser sent
+            const packName = String(data.packName || data.productName || 'Coin Pack').replace(/[^\w ₹+-]/g, '').slice(0, 40) || 'Coin Pack';
             const proto = req.headers['x-forwarded-proto'] || (req.headers.host?.includes('example.com') ? 'https' : 'http');
             const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:5000';
             const returnUrl = `${proto}://${host}/wallet?orderId=${orderId}`;
@@ -352,11 +394,9 @@ export class CoinWalletStoreServer {
               amount: amountStr,
               currency: 'INR',
               returnUrl,
-              metadata: {
-                coins: data.coins || Math.round(price),
-                packName: data.packName || data.productName || 'Gamer Pack'
-              }
+              metadata: { coins, packName }
             });
+            this.orders.set(orderId, { paymentId: payment.paymentId, amountPaise: Number(toPaise(amountStr)), coins, packName });
 
             // Normalize checkoutUrl for localhost development / testing to prevent tunnel offline issues
             let resolvedCheckoutUrl = payment.checkoutUrl;
@@ -365,8 +405,7 @@ export class CoinWalletStoreServer {
             }
 
             res.writeHead(200, {
-              'Content-Type': 'application/json',
-              'Access-Control-Allow-Origin': '*'
+              'Content-Type': 'application/json'
             });
             res.end(JSON.stringify({
               orderId,
@@ -375,70 +414,39 @@ export class CoinWalletStoreServer {
             }));
           } catch (err) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
+            res.end(JSON.stringify(internalErrorBody(err, 'coin-wallet-store')));
           }
         });
         return;
       }
 
-      // POST /api/verify-payment (Instant confirmation & credit from popup drawer handler)
+      // POST /api/verify-payment (instant credit after the checkout popup closes; still verified with the gateway)
       if (pathname === '/api/verify-payment' && method === 'POST') {
         let body = '';
         req.on('data', chunk => { body += chunk; });
         req.on('end', async () => {
           try {
-            const data = JSON.parse(body || '{}');
-            const { paymentId, orderId, coins, packName } = data;
-
-            if (!orderId && !paymentId) {
-              res.writeHead(400, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: 'Missing orderId or paymentId' }));
+            const { orderId } = JSON.parse(body || '{}');
+            const order = orderId ? this.orders.get(orderId) : null;
+            if (!order) {
+              res.writeHead(404, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'Unknown order' }));
               return;
             }
-
-            // Check if already credited
-            const alreadyCredited = this.transactionHistory.some(t => t.orderId === orderId);
-            if (alreadyCredited) {
-              res.writeHead(200, {
-                'Content-Type': 'application/json',
-                'Access-Control-Allow-Origin': '*'
-              });
-              res.end(JSON.stringify({ success: true, coins: this.walletCoins, message: 'Already credited' }));
-              return;
-            }
-
-            // Verify with payment API if paymentId is available
-            let creditedCoins = Number(coins) || 100;
-            let finalPackName = packName || 'Coin Pack';
-
-            if (paymentId) {
-              try {
-                const session = await this.paymentClient.getPayment(paymentId);
-                if (session) {
-                  if (session.metadata?.coins) creditedCoins = Number(session.metadata.coins);
-                  if (session.metadata?.packName) finalPackName = session.metadata.packName;
-                }
-              } catch (e) {
-                console.warn('[Coin Wallet Store] getPayment check note:', e.message);
-              }
-            }
-
-            this.creditCoins(orderId, creditedCoins, finalPackName);
-            console.log(`[Coin Wallet Store] Verified & credited ${creditedCoins} coins for Order ${orderId}. New balance: ${this.walletCoins}`);
-
-            res.writeHead(200, {
-              'Content-Type': 'application/json',
-              'Access-Control-Allow-Origin': '*'
-            });
+            const payment = await this.paymentClient.getPayment(order.paymentId);
+            const result = this.creditVerifiedOrder(orderId, payment);
+            const alreadyCredited = result.reason === 'ALREADY_CREDITED';
+            res.writeHead(result.credited || alreadyCredited ? 200 : 402, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({
-              success: true,
+              success: result.credited || alreadyCredited,
               coins: this.walletCoins,
-              credited: creditedCoins,
-              packName: finalPackName
+              credited: result.credited ? result.coins : 0,
+              packName: order.packName,
+              ...(result.credited || alreadyCredited ? {} : { error: 'Payment not confirmed yet' })
             }));
           } catch (err) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
+            res.end(JSON.stringify(internalErrorBody(err, 'coin-wallet-store')));
           }
         });
         return;
@@ -455,23 +463,20 @@ export class CoinWalletStoreServer {
             // Verify HMAC-SHA256 signature using merchant SDK
             const event = this.paymentClient.verifyWebhook(rawBody, signature);
 
-            if (event.event === 'SUCCESS' || event.status === 'SUCCESS') {
-              const orderId = event.orderId || event.data?.orderId;
-              const alreadyCredited = this.transactionHistory.some(t => t.orderId === orderId);
-              if (!alreadyCredited) {
-                const coinsToAdd = Number(event.metadata?.coins || event.data?.metadata?.coins) || 100;
-                const packName = event.metadata?.packName || event.data?.metadata?.packName || 'Coin Pack';
-                this.creditCoins(orderId, coinsToAdd, packName);
-                console.log(`[Coin Wallet Store] Webhook received! Credited ${coinsToAdd} coins for Order ${orderId}. New balance: ${this.walletCoins}`);
+            let result = { credited: false, reason: 'NOT_SUCCESS' };
+            if (event.event === 'SUCCESS') {
+              result = this.creditVerifiedOrder(event.orderId, event);
+              if (result.credited) {
+                console.log(`[Coin Wallet Store] Webhook received! Credited ${result.coins} coins for Order ${event.orderId}. New balance: ${this.walletCoins}`);
               }
             }
 
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ received: true, credited: true }));
+            res.end(JSON.stringify({ received: true, credited: result.credited, reason: result.reason }));
           } catch (err) {
             console.error('[Coin Wallet Store] Webhook verification failed:', err.message);
             res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
+            res.end(JSON.stringify(clientErrorBody(err, 'POST /api/webhook')));
           }
         });
         return;

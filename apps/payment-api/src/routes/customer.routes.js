@@ -1,5 +1,8 @@
+import crypto from 'node:crypto';
 import { HttpServer } from '../server.js';
-import { normalizeEmail, normalizeMobile, isValidEmail, isValidMobile, isValidPassword } from '@youpi/common';
+import { readCustomerToken, buildCustomerSessionCookie } from '../customer-session.js';
+import { clientIp, createRateLimiter, AUTH_RATE_LIMITS } from '../rate-limit.js';
+import { normalizeEmail, normalizeMobile, isValidEmail, isValidMobile, isValidPassword, clientErrorBody } from '@youpi/common';
 
 /**
  * Registers gateway-owned customer identity and session routes.
@@ -12,24 +15,23 @@ import { normalizeEmail, normalizeMobile, isValidEmail, isValidMobile, isValidPa
  * }} ctx
  */
 export function registerCustomerRoutes(server, ctx) {
-  // Helper to extract session token from Authorization header or Cookie
-  function extractSessionToken(req) {
-    const authHeader = req.headers['authorization'] || '';
-    if (authHeader.startsWith('Bearer ')) {
-      return authHeader.slice(7).trim();
-    }
-    const cookieHeader = req.headers['cookie'] || '';
-    const match = cookieHeader.match(/youpi_session=([^;]+)/);
-    if (match) {
-      return match[1].trim();
-    }
-    return null;
+
+  const limiters = Object.fromEntries(Object.entries(AUTH_RATE_LIMITS).map(([name, config]) => [name, createRateLimiter(config)]));
+
+  /** Sends 429 and returns true when any [limiterName, key] pair is over its limit. */
+  function rejectIfLimited(res, checks) {
+    if (!checks.some(([name, key]) => limiters[name](key))) return false;
+    res.setHeader('Retry-After', '60');
+    HttpServer.json(res, 429, { error: 'Too many attempts. Please wait a minute and try again.' });
+    return true;
   }
 
-  // Helper to set session cookie header
-  function buildSessionCookie(token, maxAgeSeconds = 30 * 24 * 3600) {
-    return `youpi_session=${token}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax`;
-  }
+  // Names are shown on the admin dashboard: plain text up to 80 characters, no markup characters.
+  const NAME_PATTERN = /^[^<>`]{1,80}$/;
+  const NAME_ERROR = 'Please enter your name (up to 80 characters, no < > or `).';
+
+  // The OTP is echoed in the response only for automated tests or when a developer opts in explicitly.
+  const exposeDevOtp = process.env.NODE_ENV === 'test' || process.env.YOUPI_DEV_OTP === '1';
 
   // Pending signup challenges cache: mobileNumber -> { otpCode, expiresAt, name, email }
   const pendingOtpChallenges = new Map();
@@ -43,6 +45,7 @@ export function registerCustomerRoutes(server, ctx) {
   // Check whether a customer exists by mobile number
   server.post('/api/v1/customer/check-user', async (req, res) => {
     const body = await HttpServer.parseBody(req).catch(() => ({}));
+    if (rejectIfLimited(res, [['checkUser', clientIp(req)]])) return;
     const rawMobile = body.mobileNumber || body.phoneNumber || body.mobile || body.phone;
 
     if (!rawMobile) {
@@ -61,13 +64,7 @@ export function registerCustomerRoutes(server, ctx) {
     HttpServer.json(res, 200, {
       success: true,
       exists: Boolean(existingUser),
-      mobileNumber: cleanMobile,
-      customer: existingUser ? {
-        id: existingUser.id,
-        name: existingUser.name,
-        email: existingUser.email,
-        mobileNumber: existingUser.mobileNumber
-      } : null
+      mobileNumber: cleanMobile
     });
   });
 
@@ -91,12 +88,18 @@ export function registerCustomerRoutes(server, ctx) {
       return;
     }
 
+    if (rejectIfLimited(res, [['sendOtpPerIp', clientIp(req)], ['sendOtpPerMobile', cleanMobile]])) return;
+
     const existingUser = ctx.customerRepo.findByMobile(cleanMobile);
 
     // If new user signing up, validate name and email
     if (!existingUser && isNewUser) {
       if (!name) {
         HttpServer.json(res, 400, { error: 'Full name is required for registration.' });
+        return;
+      }
+      if (!NAME_PATTERN.test(name)) {
+        HttpServer.json(res, 400, { error: NAME_ERROR });
         return;
       }
       if (!email || !isValidEmail(email)) {
@@ -112,12 +115,16 @@ export function registerCustomerRoutes(server, ctx) {
     }
 
     // Generate 6-digit cryptographic OTP
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpCode = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
 
     if (existingUser) {
       ctx.customerRepo.setOtp(cleanMobile, otpCode, expiresAt);
     } else {
+      const nowIso = new Date().toISOString();
+      for (const [mobile, challenge] of pendingOtpChallenges) {
+        if (challenge.expiresAt < nowIso) pendingOtpChallenges.delete(mobile);
+      }
       pendingOtpChallenges.set(cleanMobile, {
         otpCode,
         expiresAt,
@@ -129,27 +136,24 @@ export function registerCustomerRoutes(server, ctx) {
     // Dispatch via WhatsApp Berry Protocol
     const berry = getBerry();
     let dispatchResult = { success: true, delivered: false, simulated: true };
-    const displayName = existingUser?.name || name || '';
 
     if (berry) {
       try {
-        dispatchResult = await berry.sendOtp(cleanMobile, otpCode, displayName);
+        dispatchResult = await berry.sendOtp(cleanMobile, otpCode);
       } catch (err) {
-        console.warn(`[CustomerAuth] WhatsApp dispatch notice: ${err.message}`);
+        console.warn(`[CustomerAuth] WhatsApp OTP dispatch failed: ${err.message}`);
       }
     } else {
-      console.log(`[CustomerAuth] Berry service not loaded. Simulated OTP for ${cleanMobile}: ${otpCode}`);
+      console.warn('[CustomerAuth] WhatsApp service not loaded; OTP was not delivered.');
     }
-
-    console.log(`[CustomerAuth] OTP generated for +91${cleanMobile}: ${otpCode} (Expires: 5 mins)`);
 
     HttpServer.json(res, 200, {
       success: true,
       message: 'OTP sent to your WhatsApp number.',
       mobileNumber: cleanMobile,
       expiresInSeconds: 300,
-      devOtp: (process.env.NODE_ENV !== 'production' ? otpCode : undefined),
-      dispatch: dispatchResult
+      devOtp: exposeDevOtp ? otpCode : undefined,
+      dispatch: { delivered: Boolean(dispatchResult?.delivered) }
     });
   });
 
@@ -170,6 +174,8 @@ export function registerCustomerRoutes(server, ctx) {
       HttpServer.json(res, 400, { error: 'Invalid mobile number.' });
       return;
     }
+
+    if (rejectIfLimited(res, [['verifyOtpPerIp', clientIp(req)], ['verifyOtpPerMobile', cleanMobile]])) return;
 
     let customer = ctx.customerRepo.findByMobile(cleanMobile);
 
@@ -200,6 +206,10 @@ export function registerCustomerRoutes(server, ctx) {
 
       // Create new customer account in DB
       const resolvedName = (body.name || body.fullName || pending.name || `Customer ${cleanMobile.slice(-4)}`).trim();
+      if (!NAME_PATTERN.test(resolvedName)) {
+        HttpServer.json(res, 400, { error: NAME_ERROR });
+        return;
+      }
       const resolvedEmail = normalizeEmail(body.email || pending.email) || `${cleanMobile}@customer.youpi.local`;
 
       try {
@@ -210,7 +220,7 @@ export function registerCustomerRoutes(server, ctx) {
           isPhoneVerified: true
         });
       } catch (err) {
-        HttpServer.json(res, 400, { error: err.message });
+        HttpServer.json(res, 400, clientErrorBody(err, 'POST /api/v1/customer/verify-otp'));
         return;
       }
 
@@ -236,7 +246,7 @@ export function registerCustomerRoutes(server, ctx) {
       userAgent
     });
 
-    res.setHeader('Set-Cookie', buildSessionCookie(session.token));
+    res.setHeader('Set-Cookie', buildCustomerSessionCookie(req, session.token));
 
     if (ctx.auditRepo) {
       ctx.auditRepo.log({
@@ -245,7 +255,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_WHATSAPP_OTP_LOGGED_IN',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { mobileNumber: customer.mobileNumber, email: customer.email }
+        details: {}
       });
     }
 
@@ -270,6 +280,7 @@ export function registerCustomerRoutes(server, ctx) {
   // Input: exactly name, email, mobileNumber, password
   server.post('/api/v1/customer/register', async (req, res) => {
     const body = await HttpServer.parseBody(req);
+    if (rejectIfLimited(res, [['register', clientIp(req)]])) return;
     const { name, email, mobileNumber, password } = body;
 
     // Backward-compatibility field fallback if legacy fields are sent
@@ -283,6 +294,10 @@ export function registerCustomerRoutes(server, ctx) {
 
     if (!resolvedName) {
       HttpServer.json(res, 400, { error: 'Name is required.' });
+      return;
+    }
+    if (!NAME_PATTERN.test(resolvedName)) {
+      HttpServer.json(res, 400, { error: NAME_ERROR });
       return;
     }
     if (!resolvedEmail || !isValidEmail(resolvedEmail)) {
@@ -321,7 +336,7 @@ export function registerCustomerRoutes(server, ctx) {
         password: resolvedPassword
       });
     } catch (err) {
-      HttpServer.json(res, 400, { error: err.message });
+      HttpServer.json(res, 400, clientErrorBody(err, 'POST /api/v1/customer/register'));
       return;
     }
 
@@ -334,7 +349,7 @@ export function registerCustomerRoutes(server, ctx) {
       userAgent
     });
 
-    res.setHeader('Set-Cookie', buildSessionCookie(session.token));
+    res.setHeader('Set-Cookie', buildCustomerSessionCookie(req, session.token));
 
     if (ctx.auditRepo) {
       ctx.auditRepo.log({
@@ -343,7 +358,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_REGISTERED',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { email: customer.email, mobileNumber: customer.mobileNumber }
+        details: {}
       });
     }
 
@@ -368,6 +383,7 @@ export function registerCustomerRoutes(server, ctx) {
   // Input: identifier (email or mobile) + password
   server.post('/api/v1/customer/login', async (req, res) => {
     const body = await HttpServer.parseBody(req);
+    if (rejectIfLimited(res, [['login', clientIp(req)]])) return;
     const identifier = (body.identifier || body.email || body.mobileNumber || body.phoneNumber || '').trim();
     const password = body.password;
 
@@ -401,7 +417,7 @@ export function registerCustomerRoutes(server, ctx) {
       userAgent
     });
 
-    res.setHeader('Set-Cookie', buildSessionCookie(session.token));
+    res.setHeader('Set-Cookie', buildCustomerSessionCookie(req, session.token));
 
     if (ctx.auditRepo) {
       ctx.auditRepo.log({
@@ -410,7 +426,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_LOGGED_IN',
         actorType: 'CUSTOMER',
         actorId: verified.id,
-        details: { identifier }
+        details: {}
       });
     }
 
@@ -433,7 +449,7 @@ export function registerCustomerRoutes(server, ctx) {
 
   // GET /api/v1/customer/me (Verify active session & return profile)
   server.get('/api/v1/customer/me', async (req, res) => {
-    const token = extractSessionToken(req);
+    const token = readCustomerToken(req);
     if (!token) {
       HttpServer.json(res, 401, { error: 'No active session token provided.' });
       return;
@@ -466,13 +482,13 @@ export function registerCustomerRoutes(server, ctx) {
   // POST /api/v1/customer/logout (Revoke active session token)
   server.post('/api/v1/customer/logout', async (req, res) => {
     const body = await HttpServer.parseBody(req).catch(() => ({}));
-    const token = extractSessionToken(req) || body.token;
+    const token = readCustomerToken(req) || body.token;
 
     if (token) {
       ctx.customerSessionRepo.revokeToken(token);
     }
 
-    res.setHeader('Set-Cookie', 'youpi_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
+    res.setHeader('Set-Cookie', buildCustomerSessionCookie(req, '', 0));
     HttpServer.json(res, 200, { success: true, message: 'Logged out successfully.' });
   });
 
@@ -492,7 +508,7 @@ export function registerCustomerRoutes(server, ctx) {
       return;
     }
 
-    res.setHeader('Set-Cookie', buildSessionCookie(authContext.session.token));
+    res.setHeader('Set-Cookie', buildCustomerSessionCookie(req, authContext.session.token));
 
     HttpServer.json(res, 200, {
       success: true,
@@ -504,6 +520,36 @@ export function registerCustomerRoutes(server, ctx) {
         mobileNumber: authContext.customer.mobileNumber
       }
     });
+  });
+
+  // DELETE /api/v1/customer/me (Account deletion: erases the logged-in customer's personal data)
+  server.delete('/api/v1/customer/me', async (req, res) => {
+    const authContext = ctx.customerSessionRepo.findByToken(readCustomerToken(req));
+    if (!authContext) {
+      HttpServer.json(res, 401, { error: 'Session expired or invalid.' });
+      return;
+    }
+    const { customer } = authContext;
+    // Banned accounts keep their fraud evidence; deletion goes through the merchant instead.
+    if (customer.status === 'BANNED') {
+      HttpServer.json(res, 403, { error: 'This account is under review and cannot be deleted online. Please contact the merchant.' });
+      return;
+    }
+
+    ctx.customerRepo.anonymize(customer.id);
+    if (ctx.auditRepo) {
+      ctx.auditRepo.log({
+        entityType: 'CUSTOMER',
+        entityId: customer.id,
+        action: 'CUSTOMER_ACCOUNT_DELETED',
+        actorType: 'CUSTOMER',
+        actorId: customer.id,
+        details: {}
+      });
+    }
+
+    res.setHeader('Set-Cookie', buildCustomerSessionCookie(req, '', 0));
+    HttpServer.json(res, 200, { success: true, message: 'Your account and personal data have been deleted.' });
   });
 
   // Decommissioned Customer Endpoints (HTTP 404)

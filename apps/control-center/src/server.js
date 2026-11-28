@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProcessManager } from './process-manager.js';
+import { internalErrorBody, clientErrorBody, applySecurityHeaders } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,13 +42,13 @@ export class ControlCenterServer {
 
   createServer() {
     return http.createServer(async (req, res) => {
+      applySecurityHeaders(res);
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
       const method = req.method.toUpperCase();
 
       if (method === 'OPTIONS') {
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type'
         });
@@ -65,8 +66,7 @@ export class ControlCenterServer {
       // GET /api/services
       if (pathname === '/api/services' && method === 'GET') {
         res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*'
+          'Content-Type': 'application/json'
         });
         res.end(JSON.stringify(this.processManager.getServicesStatus()));
         return;
@@ -75,7 +75,7 @@ export class ControlCenterServer {
       // POST /api/services/start-all
       if (pathname === '/api/services/start-all' && method === 'POST') {
         await this.processManager.startAll();
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: true, message: 'All services starting' }));
         return;
       }
@@ -83,7 +83,7 @@ export class ControlCenterServer {
       // POST /api/services/stop-all
       if (pathname === '/api/services/stop-all' && method === 'POST') {
         await this.processManager.stopAll();
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: true, message: 'All services stopping' }));
         return;
       }
@@ -94,11 +94,11 @@ export class ControlCenterServer {
         const id = startMatch[1];
         try {
           const svc = await this.processManager.startService(id);
-          res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: true, service: svc.id, status: svc.status }));
         } catch (err) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: err.message }));
+          res.end(JSON.stringify(clientErrorBody(err, 'control-center')));
         }
         return;
       }
@@ -109,11 +109,11 @@ export class ControlCenterServer {
         const id = stopMatch[1];
         try {
           const svc = await this.processManager.stopService(id);
-          res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: true, service: svc.id, status: svc.status }));
         } catch (err) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: err.message }));
+          res.end(JSON.stringify(clientErrorBody(err, 'control-center')));
         }
         return;
       }
@@ -124,11 +124,11 @@ export class ControlCenterServer {
         const id = restartMatch[1];
         try {
           const svc = await this.processManager.restartService(id);
-          res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: true, service: svc.id, status: svc.status }));
         } catch (err) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: err.message }));
+          res.end(JSON.stringify(clientErrorBody(err, 'control-center')));
         }
         return;
       }
@@ -138,8 +138,7 @@ export class ControlCenterServer {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
-          'Connection': 'keep-alive',
-          'Access-Control-Allow-Origin': '*'
+          'Connection': 'keep-alive'
         });
 
         // Send existing logs

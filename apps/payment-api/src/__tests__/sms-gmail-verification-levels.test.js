@@ -114,8 +114,10 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
     assert.equal(state.conflictingSession.id, session1.id);
 
     // Retrying new payment clears old conflict
+    const customerToken = apiInstance.app.context.customerSessionRepo.create({ customerId: customer.id }).token;
     const retryRes = await fetch(`${baseUrl}/api/v1/checkout/${session2.id}/retry-new-payment`, {
-      method: 'POST'
+      method: 'POST',
+      headers: { Authorization: `Bearer ${customerToken}` }
     });
     assert.equal(retryRes.status, 200);
 
@@ -195,7 +197,7 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
     // 2nd hit arrives from Gmail poller within 5s grace window -> upgrades to Level 2 Dual Verification
     const gmailRes = await fetch(`${baseUrl}/api/v1/pollers/events`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         source: 'GMAIL',
         receivingAccountId,

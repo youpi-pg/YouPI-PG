@@ -110,6 +110,34 @@ describe('Webhook Engine Integration Tests', () => {
     assert.equal(delivery.response_status, 200);
   });
 
+  test('webhook metadata keeps merchant fields but drops gateway-internal keys', async () => {
+    const merchant = merchantRepo.create({
+      businessName: 'Metadata Store',
+      slug: 'metadata-store',
+      contactEmail: 'meta@example.com',
+      contactPhone: '9876543211',
+      webhookUrl: `http://localhost:${receiverPort}/webhook`,
+      webhookSecret: 'test_secret_for_metadata_filtering_456'
+    });
+    const session = sessionRepo.create({
+      merchantId: merchant.id,
+      orderId: 'HOOK-ORD-META',
+      amountPaise: 10000n,
+      metadata: {
+        sku: 'TSHIRT-01',
+        receivingAccountSnapshot: { upiId: 'owner@okbank', payeeName: 'Owner Name' },
+        replacedByDeviceId: 'device-123',
+        reboundFromSessionId: 'old-session'
+      }
+    });
+
+    receivedWebhooks = [];
+    shouldReceiverFail = false;
+    await webhookEngine.dispatch('SUCCESS', session);
+
+    assert.deepEqual(receivedWebhooks[0].body.metadata, { sku: 'TSHIRT-01' });
+  });
+
   test('records failure and supports retry on merchant HTTP 500 error', async () => {
     const merchant = merchantRepo.create({
       businessName: 'Failing Store',

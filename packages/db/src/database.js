@@ -50,9 +50,15 @@ export class Database {
       }
       const dir = path.dirname(dbPath);
       if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       }
       this.db = new DatabaseSync(dbPath);
+      // Customer data: readable by the service's own user only (SQLite gives -wal/-shm the same mode).
+      try {
+        fs.chmodSync(dbPath, 0o600);
+      } catch (err) {
+        console.warn(`[Database] Could not restrict permissions on the database file: ${err.message}`);
+      }
     }
 
     // Enable foreign keys, busy timeout, and WAL mode for maximum concurrency and integrity

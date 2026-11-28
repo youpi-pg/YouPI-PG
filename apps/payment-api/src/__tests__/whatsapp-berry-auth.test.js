@@ -33,7 +33,7 @@ test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite',
     assert.equal(data.success, true);
     assert.equal(data.exists, false);
     assert.equal(data.mobileNumber, '9123456789');
-    assert.equal(data.customer, null);
+    assert.equal(data.customer, undefined);
   });
 
   await t.test('2. POST /api/v1/customer/check-user rejects malformed phone numbers', async () => {
@@ -117,7 +117,7 @@ test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite',
     const data = await res.json();
     assert.equal(data.success, true);
     assert.equal(data.exists, true);
-    assert.equal(data.customer.name, 'Rohan Sharma');
+    assert.equal(data.customer, undefined, 'check-user must not reveal name or email before OTP verification');
   });
 
   let loginOtp = null;

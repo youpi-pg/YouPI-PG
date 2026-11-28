@@ -103,7 +103,8 @@ export class ObservationNormalizer {
     } else {
       const extracted = extractIntelligentPaise(textContent);
       if (!extracted) {
-        throw new Error(`Observation normalization failed: could not extract valid monetary amount from payload text: "${textContent}"`);
+        // Static message: the raw SMS/email text (names, VPAs, account digits) must not travel in errors or logs.
+        throw new Error('Observation normalization failed: could not extract valid monetary amount from payload text');
       }
       finalAmountPaise = extracted;
     }

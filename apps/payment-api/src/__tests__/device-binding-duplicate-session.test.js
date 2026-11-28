@@ -2,7 +2,7 @@ import { test, describe, before, after } from 'node:test';
 import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { Database, CustomerRepository, PaymentSessionRepository, MerchantRepository } from '@youpi/db';
+import { Database, CustomerRepository, CustomerSessionRepository, PaymentSessionRepository, MerchantRepository } from '@youpi/db';
 import { startServer as startPaymentApi } from '../index.js';
 
 describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
@@ -12,6 +12,8 @@ describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
   let merchantRepo;
   let sessionRepo;
   let customerRepo;
+  let customerSessionRepo;
+  const loginToken = customerId => customerSessionRepo.create({ customerId }).token;
   const merchantId = '00000000-0000-0000-0000-000000000001';
   const receivingAccountId = '00000000-0000-0000-0000-000000000002';
 
@@ -20,6 +22,7 @@ describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
     merchantRepo = new MerchantRepository(testDb);
     sessionRepo = new PaymentSessionRepository(testDb);
     customerRepo = new CustomerRepository(testDb);
+    customerSessionRepo = new CustomerSessionRepository(testDb, customerRepo);
 
     apiInstance = await startPaymentApi(6201, testDb);
     baseUrl = `http://localhost:${apiInstance.port}`;
@@ -261,7 +264,7 @@ describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
     // Bind customer to session 1
     const bind1Res = await request(`/api/v1/checkout/${s1Id}/bind-customer`, {
       method: 'POST',
-      body: { customerId: cust.id }
+      body: { token: loginToken(cust.id) }
     });
 
     // Create session 2 for same customer
@@ -280,7 +283,7 @@ describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
     // Bind customer to session 2 -> conflict detected!
     const bind2Res = await request(`/api/v1/checkout/${s2Id}/bind-customer`, {
       method: 'POST',
-      body: { customerId: cust.id }
+      body: { token: loginToken(cust.id) }
     });
 
     assert.equal(bind2Res.body.hasActiveSessionConflict, true);
@@ -336,7 +339,7 @@ describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
     const bindResA = await request(`/api/v1/checkout/${sessionAId}/bind-customer`, {
       method: 'POST',
       headers: { 'x-device-id': devLaptopId },
-      body: { customerId: custP64.id }
+      body: { token: loginToken(custP64.id) }
     });
     assert.equal(bindResA.status, 200);
 
@@ -359,10 +362,17 @@ describe('YOUPI PG: Device Binding & Duplicate Session Detection', () => {
     assert.equal(accessResB.body.action, 'END_SESSION_AND_CREATE_NEW');
     assert.equal(accessResB.body.boundDeviceId, devLaptopId);
 
-    // 5. Device B chooses "End Session & Start New Payment"
-    const restartRes = await request(`/api/v1/checkout/${sessionAId}/end-and-restart-payment`, {
+    // 5. Device B chooses "End Session & Start New Payment" (the same customer, logged in on Device B)
+    const anonymousRestart = await request(`/api/v1/checkout/${sessionAId}/end-and-restart-payment`, {
       method: 'POST',
       headers: { 'x-device-id': devMobileId },
+      body: { deviceId: devMobileId, conflictingSessionId: sessionAId }
+    });
+    assert.equal(anonymousRestart.status, 401, 'nobody else can cancel and restart this customer\'s payment');
+
+    const restartRes = await request(`/api/v1/checkout/${sessionAId}/end-and-restart-payment`, {
+      method: 'POST',
+      headers: { 'x-device-id': devMobileId, Authorization: `Bearer ${loginToken(custP64.id)}` },
       body: {
         deviceId: devMobileId,
         conflictingSessionId: sessionAId

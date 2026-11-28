@@ -2,7 +2,7 @@ import { test, describe, before, after } from 'node:test';
 import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { Database } from '@youpi/db';
+import { Database, CustomerRepository, CustomerSessionRepository } from '@youpi/db';
 import { startServer as startPaymentApi } from '../index.js';
 import { PaymentStatus, PaymentMethod } from '@youpi/common';
 
@@ -10,6 +10,7 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
   let apiInstance;
   let baseUrl;
   let testDb;
+  const loginToken = customerId => new CustomerSessionRepository(testDb, new CustomerRepository(testDb)).create({ customerId }).token;
 
   before(async () => {
     testDb = new Database({ inMemory: true });
@@ -88,6 +89,7 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
     // 1. Session A starts on UPI and holds the active UPI queue slot
     const payA = await request('/api/v1/payments', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${loginToken('00000000-0000-0000-0000-000000000099')}` },
       body: {
         orderId: 'ORD-UPI-TIMER-1',
         amount: '500.00',
@@ -122,6 +124,7 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
     // 3. Customer A switches payment mode from UPI to COD via /select-method
     const switchRes = await request(`/api/v1/checkout/${sessionAId}/select-method`, {
       method: 'POST',
+      headers: { Authorization: `Bearer ${loginToken('00000000-0000-0000-0000-000000000099')}` },
       body: { method: 'COD' }
     });
     assert.equal(switchRes.status, 200);
@@ -161,6 +164,7 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
     // 1. Create COD session
     const payCod = await request('/api/v1/payments', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${loginToken('00000000-0000-0000-0000-000000000099')}` },
       body: {
         orderId: 'ORD-COD-EXPIRE-1',
         amount: '450.00',
@@ -175,6 +179,7 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
     // Explicitly select COD to ensure parallel timer is armed
     const switchRes = await request(`/api/v1/checkout/${codSessionId}/select-method`, {
       method: 'POST',
+      headers: { Authorization: `Bearer ${loginToken('00000000-0000-0000-0000-000000000099')}` },
       body: { method: 'COD' }
     });
     assert.equal(switchRes.status, 200);
@@ -182,6 +187,7 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
 
     // Fast-forward / trigger expiration
     const expireRes = await request(`/api/v1/checkout/${codSessionId}/expire`, {
+      headers: { Authorization: `Bearer ${loginToken('00000000-0000-0000-0000-000000000099')}` },
       method: 'POST'
     });
     assert.equal(expireRes.status, 200);

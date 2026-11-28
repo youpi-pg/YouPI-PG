@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDatabase, SupportTicketRepository } from '@youpi/db';
+import { applySecurityHeaders } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,12 +39,12 @@ export class HelpServer {
 
   createServer() {
     return http.createServer(async (req, res) => {
+      applySecurityHeaders(res);
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
 
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type, Authorization'
         });
@@ -61,8 +62,7 @@ export class HelpServer {
       // Customer Tickets API decommissioned
       if (pathname === '/api/customer/tickets') {
         res.writeHead(404, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*'
+          'Content-Type': 'application/json'
         });
         res.end(JSON.stringify({ error: 'Feature not available' }));
         return;

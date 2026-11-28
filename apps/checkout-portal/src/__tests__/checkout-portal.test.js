@@ -144,4 +144,20 @@ describe('Checkout Portal Integration Tests', () => {
       assert.equal(res.text.includes('id="drawerVpa"'), false);
     });
   });
+
+  test('checkout page may only be framed by ALLOWED_ORIGINS; other paths deny framing', async () => {
+    const saved = process.env.ALLOWED_ORIGINS;
+    process.env.ALLOWED_ORIGINS = 'https://shop.example.com';
+    try {
+      const page = await get('/checkout/00000000-0000-0000-0000-00000000abcd');
+      assert.match(page.headers['content-security-policy'], /frame-ancestors https:\/\/shop\.example\.com/);
+      assert.equal(page.headers['x-frame-options'], undefined);
+      assert.equal(page.headers['x-content-type-options'], 'nosniff');
+      assert.equal(page.headers['access-control-allow-origin'], undefined);
+      const other = await get('/health');
+      assert.equal(other.headers['x-frame-options'], 'DENY');
+    } finally {
+      if (saved === undefined) delete process.env.ALLOWED_ORIGINS; else process.env.ALLOWED_ORIGINS = saved;
+    }
+  });
 });

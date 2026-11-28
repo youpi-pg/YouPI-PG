@@ -91,12 +91,18 @@ describe('Gmail Payment Observer Integration Tests', () => {
       assert.equal(json.service, 'gmail-observer');
     });
 
-    test('GET /oauth/url returns valid Google OAuth URL', async () => {
-      const res = await get('/oauth/url');
-      assert.equal(res.status, 200);
-      const json = JSON.parse(res.text);
-      assert.ok(json.authUrl.includes('accounts.google.com/o/oauth2/v2/auth'));
-      assert.ok(json.authUrl.includes('gmail.readonly'));
+    test('OAuth callback refuses codes without a dashboard-issued state (inbox takeover)', async () => {
+      const res = await get('/oauth/callback?code=attacker-code');
+      assert.equal(res.status, 403);
+      const forgedState = await get('/oauth/callback?code=attacker-code&state=forged.0000');
+      assert.equal(forgedState.status, 403);
+    });
+
+    test('Through the Cloudflare tunnel only the OAuth callback and health are reachable', async () => {
+      const res = await fetch(`${gmailBaseUrl}/stop`, { method: "POST", headers: { "cf-ray": "test", "cf-connecting-ip": "203.0.113.9" } });
+      assert.equal(res.status, 404);
+      const health = await fetch(`${gmailBaseUrl}/health`, { headers: { "cf-ray": "test" } });
+      assert.equal(health.status, 200);
     });
 
     test('End-to-End: processing bank email confirms active payment session in Payment API', async () => {

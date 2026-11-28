@@ -2,7 +2,7 @@ import { test, describe, before, after } from 'node:test';
 import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { Database, CustomerRepository, PaymentSessionRepository, MerchantRepository, AuditLogRepository, ObservationRepository } from '@youpi/db';
+import { Database, CustomerRepository, PaymentSessionRepository, MerchantRepository, AuditLogRepository, ObservationRepository, CustomerSessionRepository } from '@youpi/db';
 import { extractIntelligentAmount, BankSmsParser, PaymentVerificationPipeline } from '@youpi/core';
 import { startServer as startPaymentApi } from '../index.js';
 import { PaymentStatus, PaymentMethod } from '@youpi/common';
@@ -11,6 +11,7 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
   let apiInstance;
   let baseUrl;
   let testDb;
+  const loginToken = customerId => new CustomerSessionRepository(testDb, new CustomerRepository(testDb)).create({ customerId }).token;
   let customerRepo;
   let sessionRepo;
   let merchantRepo;
@@ -429,18 +430,20 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
     assert.equal(updatedCust.status, 'BANNED', 'Personal email match must trigger auto-ban');
   });
 
-  test('17. Banned customer attempts to initiate new payment session: Rejected with 403 / BLOCKED status.', async () => {
+  test('17. Banned customer attempts to initiate new payment session: rejected (their login stops working).', async () => {
     const bannedCust = customerRepo.create({
       merchantId,
       name: 'Blocked User 17',
       email: 'blocked17@test.com',
       mobileNumber: '+919876543220'
     });
+    const tokenBeforeBan = loginToken(bannedCust.id);
     customerRepo.banCustomer(bannedCust.id, 'FRAUDULENT_PAYMENT_INJECTION');
 
     // Attempt initiating payment
     const res = await request('/api/v1/payments', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${tokenBeforeBan}` },
       body: {
         orderId: 'ORD-BLOCKED-17',
         amount: 499.00,
@@ -448,9 +451,9 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
       }
     });
 
-    assert.equal(res.status, 403);
-    assert.equal(res.body.status, 'BLOCKED');
-    assert.ok(res.body.error.includes('ACCESS BLOCKED'));
+    // The ban invalidates the customer's session, so the payment cannot be tied to them.
+    assert.equal(res.status, 401);
+    assert.equal(sessionRepo.findByOrderId(merchantId, 'ORD-BLOCKED-17'), null);
   });
 
   test('18. Banned customer\'s existing active sessions: Immediately transitioned to EXPIRED.', () => {
@@ -560,6 +563,7 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
     // Initiate payment
     const res = await request('/api/v1/payments', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${loginToken(cust.id)}` },
       body: {
         orderId: 'ORD-RESTORED-22',
         amount: 250.00,
@@ -714,7 +718,7 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
   // REAL-TIME FAKE SMS/EMAIL DETECTION & CHECKOUT GATEWAY INVESTIGATION SCREEN
   // =========================================================================
 
-  test('30. When user pushes fake SMS: server detects fraud instantly, auto-bans customer, terminates ongoing session, and checkout state reports BLOCKED under-investigation screen', async () => {
+  test('30. When a fake SMS is reported: server detects fraud instantly, auto-bans customer, terminates ongoing session, and checkout state reports BLOCKED under-investigation screen', async () => {
     const cust = customerRepo.create({
       merchantId,
       name: 'Realtime Fake SMS Pusher',
@@ -728,10 +732,13 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
     assert.equal(customerRepo.findById(cust.id).status, 'ACTIVE');
 
     // User pushes fake SMS matching their registered mobile
-    const pushRes = await request(`/api/v1/checkout/${session.id}/simulate-observation`, {
+    const pushRes = await request('/api/v1/pollers/events', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${signAdminSession('service:test-observer')}` },
       body: {
         source: 'SMS',
+        receivingAccountId: session.receivingAccountId,
+        paymentSessionId: session.id,
         sender: '+919876543230',
         rawText: 'A/C credited with Rs 499.00 UPI Ref 112233445566 to YOUPI STORE'
       }
@@ -739,8 +746,8 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
 
     // 1. Instantly rejected with 403 / BLOCKED
     assert.equal(pushRes.status, 403);
-    assert.equal(pushRes.body.status, 'BLOCKED');
-    assert.equal(pushRes.body.isBanned, true);
+    assert.equal(pushRes.body.status, 'REJECTED');
+    assert.equal(pushRes.body.banned, true);
     assert.equal(pushRes.body.reason, 'FRAUDULENT_PAYMENT_INJECTION');
 
     // 2. Customer is instantly BANNED
@@ -764,7 +771,7 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
     assert.ok(stateRes.body.blockedNotice.message.includes('investigates the issue'));
   });
 
-  test('31. When user pushes fake email: server detects fraud instantly, auto-bans customer, terminates ongoing session, and checkout state reports BLOCKED under-investigation screen', async () => {
+  test('31. When a fake email is reported: server detects fraud instantly, auto-bans customer, terminates ongoing session, and checkout state reports BLOCKED under-investigation screen', async () => {
     const cust = customerRepo.create({
       merchantId,
       name: 'Realtime Fake Email Pusher',
@@ -774,18 +781,21 @@ describe('YOUPI PG: Parser Rule Correction & Exact Fraud/Ban System (All 29 Acce
     const session = createActiveSession('ORD-REALTIME-31', 99900n, cust.id);
 
     // User pushes fake email matching their registered email
-    const pushRes = await request(`/api/v1/checkout/${session.id}/simulate-observation`, {
+    const pushRes = await request('/api/v1/pollers/events', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${signAdminSession('service:test-observer')}` },
       body: {
         source: 'GMAIL',
+        receivingAccountId: session.receivingAccountId,
+        paymentSessionId: session.id,
         sender: 'fakeemail31@test.com',
         rawText: 'Your account has been credited with ₹999.00 ref 998877665544 to YOUPI STORE'
       }
     });
 
     assert.equal(pushRes.status, 403);
-    assert.equal(pushRes.body.status, 'BLOCKED');
-    assert.equal(pushRes.body.isBanned, true);
+    assert.equal(pushRes.body.status, 'REJECTED');
+    assert.equal(pushRes.body.banned, true);
 
     // Customer is instantly BANNED & session is TERMINATED
     assert.equal(customerRepo.findById(cust.id).status, 'BANNED');

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateQrSvg } from './qr.js';
+import { applySecurityHeaders, resolveAllowedOrigins } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,6 +18,22 @@ if (!process.env.BASE_PAYMENT_API_URL && typeof process.loadEnvFile === 'functio
   } catch {}
 }
 
+
+/** frame-ancestors for the checkout page: the merchant origins in ALLOWED_ORIGINS ("*" if unset in development). */
+function checkoutFrameAncestors() {
+  const origins = resolveAllowedOrigins();
+  if (origins.length === 0 || origins.includes('*')) return '*';
+  return origins.join(' ');
+}
+
+/**
+ * Puts a value into the page template as text: HTML-escaped (order ids and names come from public requests)
+ * and via a function replacer, so "$&"-style patterns in the value are not expanded.
+ */
+function fillTemplate(html, placeholder, value) {
+  const safe = String(value ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+  return html.replaceAll(placeholder, () => safe);
+}
 export class CheckoutServer {
   /**
    * @param {{
@@ -45,12 +62,17 @@ export class CheckoutServer {
     this.template = fs.readFileSync(this.htmlTemplatePath, 'utf8');
   }
 
-  async fetchPaymentState(paymentId) {
+  async fetchPaymentState(paymentId, req) {
     try {
       const internalPort = process.env.PAYMENT_API_PORT || 6100;
-      const res = await fetch(`http://127.0.0.1:${internalPort}/api/v1/checkout/${paymentId}/state`, {
-        headers: { 'X-Internal-Render': 'true' }
-      });
+      const headers = { 'X-Internal-Render': 'true' };
+      // Forward the visitor's own session cookie so a logged-in customer's first paint skips the login screen.
+      // The page is served no-store, so this per-visitor state is never cached.
+      if (req?.headers?.cookie) {
+        headers.cookie = req.headers.cookie;
+        headers['X-Youpi-Client'] = 'checkout';
+      }
+      const res = await fetch(`http://127.0.0.1:${internalPort}/api/v1/checkout/${paymentId}/state`, { headers });
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -102,39 +124,43 @@ export class CheckoutServer {
     const downtimeAltBtnDisplay = ((sellingMode === 'ONLINE' && enabledMethods.includes('COD')) || (sellingMode === 'OFFLINE' && enabledMethods.includes('CASH_COUNTER'))) ? 'inline-block' : 'none';
     const downtimeAltBtnLabel = (sellingMode === 'ONLINE') ? 'Pay via Cash on Delivery Instead' : 'Pay by Cash at Till Instead';
 
-    html = html.replaceAll('{{PAYMENT_ID}}', paymentId);
-    html = html.replaceAll('{{API_BASE_URL}}', clientApiBase);
-    html = html.replaceAll('{{APP_NAME}}', appName);
-    html = html.replaceAll('{{PRIMARY_COLOR}}', primaryColor);
-    html = html.replaceAll('{{MERCHANT_NAME}}', merchantName);
-    html = html.replaceAll('{{ORDER_ID}}', orderId);
-    html = html.replaceAll('{{AMOUNT}}', state?.amount || '0.00');
-    html = html.replaceAll('{{VPA}}', vpa);
-    html = html.replaceAll('{{LOGO_URL}}', logoUrl);
-    html = html.replaceAll('{{SIDEBAR_NOTICE}}', sidebarNotice);
-    html = html.replaceAll('{{COUNTER_INSTRUCTIONS}}', counterInstructions);
-    html = html.replaceAll('{{SERVER_HEALTH_CLASS}}', healthClass);
-    html = html.replaceAll('{{SERVER_HEALTH_LABEL}}', healthLabel);
-    html = html.replaceAll('{{DOWNTIME_ALERT_STYLE}}', alertStyle);
-    html = html.replaceAll('{{DOWNTIME_ALERT_CLASS}}', alertClass);
-    html = html.replaceAll('{{DOWNTIME_HEADING}}', alertHeading);
-    html = html.replaceAll('{{DOWNTIME_MSG}}', alertMsg);
-    html = html.replaceAll('{{METHOD_SELECTOR_DISPLAY}}', showMethodBar);
-    html = html.replaceAll('{{TAB_COD_STYLE}}', tabCodStyle);
-    html = html.replaceAll('{{TAB_CASH_STYLE}}', tabCashStyle);
-    html = html.replaceAll('{{TAB_CARD_STYLE}}', tabCardStyle);
-    html = html.replaceAll('{{PC_COD_STYLE}}', pcCodStyle);
-    html = html.replaceAll('{{PC_CASH_STYLE}}', pcCashStyle);
-    html = html.replaceAll('{{PC_CARD_STYLE}}', pcCardStyle);
-    html = html.replaceAll('{{DOWNTIME_ALT_BTN_DISPLAY}}', downtimeAltBtnDisplay);
-    html = html.replaceAll('{{DOWNTIME_ALT_BTN_LABEL}}', downtimeAltBtnLabel);
-    html = html.replaceAll('{{INITIAL_STATE_JSON}}', JSON.stringify(state || {}).replaceAll('<', '\\u003c'));
+    html = fillTemplate(html, '{{PAYMENT_ID}}', paymentId);
+    html = fillTemplate(html, '{{API_BASE_URL}}', clientApiBase);
+    html = fillTemplate(html, '{{APP_NAME}}', appName);
+    html = fillTemplate(html, '{{PRIMARY_COLOR}}', primaryColor);
+    html = fillTemplate(html, '{{MERCHANT_NAME}}', merchantName);
+    html = fillTemplate(html, '{{ORDER_ID}}', orderId);
+    html = fillTemplate(html, '{{AMOUNT}}', state?.amount || '0.00');
+    html = fillTemplate(html, '{{VPA}}', vpa);
+    html = fillTemplate(html, '{{LOGO_URL}}', logoUrl);
+    html = fillTemplate(html, '{{SIDEBAR_NOTICE}}', sidebarNotice);
+    html = fillTemplate(html, '{{COUNTER_INSTRUCTIONS}}', counterInstructions);
+    html = fillTemplate(html, '{{SERVER_HEALTH_CLASS}}', healthClass);
+    html = fillTemplate(html, '{{SERVER_HEALTH_LABEL}}', healthLabel);
+    html = fillTemplate(html, '{{DOWNTIME_ALERT_STYLE}}', alertStyle);
+    html = fillTemplate(html, '{{DOWNTIME_ALERT_CLASS}}', alertClass);
+    html = fillTemplate(html, '{{DOWNTIME_HEADING}}', alertHeading);
+    html = fillTemplate(html, '{{DOWNTIME_MSG}}', alertMsg);
+    html = fillTemplate(html, '{{METHOD_SELECTOR_DISPLAY}}', showMethodBar);
+    html = fillTemplate(html, '{{TAB_COD_STYLE}}', tabCodStyle);
+    html = fillTemplate(html, '{{TAB_CASH_STYLE}}', tabCashStyle);
+    html = fillTemplate(html, '{{TAB_CARD_STYLE}}', tabCardStyle);
+    html = fillTemplate(html, '{{PC_COD_STYLE}}', pcCodStyle);
+    html = fillTemplate(html, '{{PC_CASH_STYLE}}', pcCashStyle);
+    html = fillTemplate(html, '{{PC_CARD_STYLE}}', pcCardStyle);
+    html = fillTemplate(html, '{{DOWNTIME_ALT_BTN_DISPLAY}}', downtimeAltBtnDisplay);
+    html = fillTemplate(html, '{{DOWNTIME_ALT_BTN_LABEL}}', downtimeAltBtnLabel);
+    const stateJson = JSON.stringify(state || {}).replaceAll('<', '\\u003c');
+    html = html.replaceAll('{{INITIAL_STATE_JSON}}', () => stateJson);
 
     return html;
   }
 
   createServer() {
     return http.createServer(async (req, res) => {
+      // The checkout page is embedded in the merchant's site; everything else here denies framing.
+      const isCheckoutPage = /^\/checkout\/[^/]+$/.test(new URL(req.url, 'http://localhost').pathname);
+      applySecurityHeaders(res, isCheckoutPage ? { frameAncestors: checkoutFrameAncestors() } : {});
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
 
@@ -154,7 +180,8 @@ export class CheckoutServer {
           path: req.url,
           method: req.method,
           headers: {
-            ...req.headers,
+            // visitors must not claim to be our server-side render
+            ...Object.fromEntries(Object.entries(req.headers).filter(([name]) => name !== 'x-internal-render')),
             host: `localhost:${targetPort}`,
             'x-forwarded-host': req.headers.host || '',
             'x-forwarded-proto': req.headers['x-forwarded-proto'] || 'https'
@@ -167,7 +194,7 @@ export class CheckoutServer {
         proxyReq.on('error', (err) => {
           if (!res.headersSent) {
             res.writeHead(502, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Gateway API unavailable', details: err.message }));
+            res.end(JSON.stringify({ error: 'Gateway API unavailable' }));
           }
         });
 
@@ -218,7 +245,7 @@ export class CheckoutServer {
       const qrMatch = pathname.match(/^\/checkout\/([^/]+)\/qr\.svg$/);
       if (qrMatch) {
         const paymentId = qrMatch[1];
-        const state = await this.fetchPaymentState(paymentId);
+        const state = await this.fetchPaymentState(paymentId, req);
         const upiUri = state?.upiUri || `upi://pay?pa=${encodeURIComponent(state?.payeeVpa || 'merchant@upi')}&pn=${encodeURIComponent(state?.merchantName || 'Store')}&am=${encodeURIComponent(state?.amount || '100.00')}&tn=${encodeURIComponent(paymentId)}`;
 
         const svg = generateQrSvg(upiUri, 220);
@@ -226,8 +253,7 @@ export class CheckoutServer {
           'Content-Type': 'image/svg+xml',
           'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
           'Pragma': 'no-cache',
-          'Expires': '0',
-          'Access-Control-Allow-Origin': '*'
+          'Expires': '0'
         });
         res.end(svg);
         return;
@@ -237,15 +263,14 @@ export class CheckoutServer {
       const checkoutMatch = pathname.match(/^\/checkout\/([^/]+)$/);
       if (checkoutMatch) {
         const paymentId = checkoutMatch[1];
-        const state = await this.fetchPaymentState(paymentId);
+        const state = await this.fetchPaymentState(paymentId, req);
 
         const rendered = this.renderHtml(paymentId, state);
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
           'Pragma': 'no-cache',
-          'Expires': '0',
-          'Access-Control-Allow-Origin': '*'
+          'Expires': '0'
         });
         res.end(rendered);
         return;

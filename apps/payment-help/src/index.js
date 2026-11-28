@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HelpServer } from './server.js';
 import { getDatabase, runMigrations } from '@youpi/db';
+import { resolveBindHost } from '@youpi/common';
 
 export function startHelpServer(port = null, options = {}) {
   const finalPort = port || Number(process.env.HELP_PORTAL_PORT || 3000);
@@ -12,7 +13,7 @@ export function startHelpServer(port = null, options = {}) {
   const rawServer = helpServer.createServer();
 
   return new Promise(resolve => {
-    const instance = rawServer.listen(finalPort, () => {
+    const instance = rawServer.listen(finalPort, resolveBindHost(), () => {
       console.log(`[Payment Help Portal] Server listening on port ${finalPort}`);
       resolve({
         port: finalPort,

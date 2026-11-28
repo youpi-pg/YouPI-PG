@@ -1,4 +1,4 @@
-import { PaymentObserverClient } from '@youpi/observer-sdk';
+import { PaymentObserverClient, observerAuthHeaders } from '@youpi/observer-sdk';
 import { signAdminSession } from '@youpi/common';
 import { BankEmailParser } from './parser.js';
 
@@ -131,7 +131,7 @@ export class GmailPoller {
 
   async resolveActiveReceivingAccount() {
     try {
-      const res = await fetch(`${this.apiBaseUrl}/api/v1/pollers/active-window`, { signal: AbortSignal.timeout(1000) });
+      const res = await fetch(`${this.apiBaseUrl}/api/v1/pollers/active-window`, { headers: observerAuthHeaders('gmail-observer'), signal: AbortSignal.timeout(1000) });
       if (res.ok) {
         const data = await res.json();
         if (data.sessions && data.sessions.length > 0) {

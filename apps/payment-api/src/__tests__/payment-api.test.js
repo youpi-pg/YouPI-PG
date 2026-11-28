@@ -30,7 +30,7 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
       const url = new URL(path, baseUrl);
       const reqOpts = {
         method: options.method || 'GET',
-        headers: { ...(String(path).includes('/api/v1/admin/') ? { authorization: `Bearer ${signAdminSession('test')}` } : {}), ...options.headers }
+        headers: { ...(/\/api\/v1\/(admin\/|pollers\/events)/.test(String(path)) ? { authorization: `Bearer ${signAdminSession('test')}` } : {}), ...options.headers }
       };
 
       const req = http.request(url, reqOpts, res => {
@@ -346,15 +346,22 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
     // 3. Bind customer to payment session
     const bindRes = await request(`/api/v1/checkout/${paymentId}/bind-customer`, {
       method: 'POST',
-      body: { customerId }
+      body: { customerId, token: regRes.body.token }
     });
     assert.equal(bindRes.status, 200);
     assert.equal(bindRes.body.success, true);
-    assert.equal(bindRes.body.customer.phoneNumber, '9111222333');
+    assert.equal(bindRes.body.customer.id, customerId);
+    // A bare customerId (no login) can no longer attach anyone to a payment.
+    const pay2 = await request('/api/v1/payments', { method: 'POST', body: { orderId: 'AUTH-ORD-IDOR', amount: '5.00' } });
+    const forged = await request(`/api/v1/checkout/${pay2.body.paymentId}/bind-customer`, { method: 'POST', body: { customerId } });
+    assert.equal(forged.status, 401);
 
-    // 4. Inspect state: customer is attached!
-    const stateRes = await request(`/api/v1/checkout/${paymentId}/state`);
-    assert.equal(stateRes.body.customer.phoneNumber, '9111222333');
+    // 4. Inspect state: the payment link alone reveals nothing; the customer's own token sees their details.
+    const anonymousState = await request(`/api/v1/checkout/${paymentId}/state`);
+    assert.equal(anonymousState.body.customer, null);
+    const ownState = await request(`/api/v1/checkout/${paymentId}/state`, { headers: { authorization: `Bearer ${regRes.body.token}` } });
+    assert.equal(ownState.body.customer.phoneNumber, '9111222333');
+    assert.equal(ownState.body.branding.gmailConfig, undefined, 'admin secrets never reach the public state');
 
     // 5. Test action trigger hook
     const hookRes = await request(`/api/v1/checkout/${paymentId}/trigger-hook`, {
@@ -410,7 +417,7 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
     // 4. User logs in and binds customer to payment session
     const bindRes = await request(`/api/v1/checkout/${paymentId}/bind-customer`, {
       method: 'POST',
-      body: { customerId }
+      body: { customerId, token: regRes.body.token }
     });
 
     assert.equal(bindRes.status, 200);
@@ -796,6 +803,258 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
     }
   });
 
+  test('public checkout state never exposes merchant secrets stored in branding', async () => {
+    const save = await request('/api/v1/admin/gmail/credentials', {
+      method: 'POST',
+      body: { clientId: 'cid.apps.googleusercontent.com', clientSecret: 'TOP-SECRET-CLIENT', refreshToken: 'TOP-SECRET-REFRESH' }
+    });
+    assert.equal(save.status, 200);
+    const pay = await request('/api/v1/payments', { method: 'POST', body: { orderId: 'BRANDING-LEAK-1', amount: '10.00' } });
+    const state = await request(`/api/v1/checkout/${pay.body.paymentId}/state`);
+    assert.equal(state.status, 200);
+    assert.ok(state.body.branding.appName);
+    const raw = JSON.stringify(state.body);
+    assert.ok(!raw.includes('TOP-SECRET'), 'gmail secrets must not appear in public state');
+  });
+
+  test('customer login works from the HttpOnly cookie, only with the checkout header (CSRF guard)', async () => {
+    const reg = await request('/api/v1/customer/register', {
+      method: 'POST',
+      headers: { 'x-forwarded-proto': 'https' },
+      body: { name: 'Cookie User', email: 'cookie.user@example.com', mobileNumber: '9822233344', password: 'Password123!' }
+    });
+    assert.equal(reg.status, 201);
+    const setCookie = reg.headers['set-cookie'][0];
+    assert.match(setCookie, /^youpi_session=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=None; Secure; Partitioned$/);
+    const cookie = setCookie.split(';')[0];
+
+    const withHeader = await request('/api/v1/customer/me', { headers: { cookie, 'x-youpi-client': 'checkout' } });
+    assert.equal(withHeader.status, 200);
+    assert.equal(withHeader.body.customer.email, 'cookie.user@example.com');
+
+    const withoutHeader = await request('/api/v1/customer/me', { headers: { cookie } });
+    assert.equal(withoutHeader.status, 401, 'a cross-site request carrying only the cookie is not logged in');
+
+    const pay = await request('/api/v1/payments', { method: 'POST', body: { orderId: 'COOKIE-ORD-1', amount: '15.00' } });
+    const bind = await request(`/api/v1/checkout/${pay.body.paymentId}/bind-customer`, {
+      method: 'POST', headers: { cookie, 'x-youpi-client': 'checkout' }, body: {}
+    });
+    assert.equal(bind.status, 200);
+    assert.equal(bind.body.customer.email, 'cookie.user@example.com');
+    const state = await request(`/api/v1/checkout/${pay.body.paymentId}/state`, { headers: { cookie, 'x-youpi-client': 'checkout' } });
+    assert.equal(state.body.customer.email, 'cookie.user@example.com');
+
+    const logout = await request('/api/v1/customer/logout', { method: 'POST', headers: { cookie, 'x-youpi-client': 'checkout', 'x-forwarded-proto': 'https' } });
+    assert.match(logout.headers['set-cookie'][0], /Max-Age=0; HttpOnly; SameSite=None; Secure; Partitioned/);
+    const afterLogout = await request('/api/v1/customer/me', { headers: { cookie, 'x-youpi-client': 'checkout' } });
+    assert.equal(afterLogout.status, 401);
+  });
+
+  test('DELETE /api/v1/customer/me erases the customer personal data and ends their sessions', async () => {
+    const reg = await request('/api/v1/customer/register', {
+      method: 'POST',
+      body: { name: 'Delete Me', email: 'delete.me@example.com', mobileNumber: '9811122233', password: 'Password123!' }
+    });
+    assert.equal(reg.status, 201);
+    const auth = { authorization: `Bearer ${reg.body.token}` };
+
+    const anonymous = await request('/api/v1/customer/me', { method: 'DELETE' });
+    assert.equal(anonymous.status, 401);
+
+    const del = await request('/api/v1/customer/me', { method: 'DELETE', headers: auth });
+    assert.equal(del.status, 200);
+    assert.match(del.headers['set-cookie'][0], /Max-Age=0/);
+
+    const row = testDb.queryOne('SELECT * FROM customers WHERE id = ?', [reg.body.customerId]);
+    assert.equal(row.name, 'Deleted customer');
+    assert.equal(row.status, 'DELETED');
+    assert.equal(row.password_hash, null);
+    assert.ok(!row.email.includes('delete.me'));
+    assert.ok(!row.mobile_number.includes('9811122233'));
+    const sessions = testDb.queryOne('SELECT COUNT(*) AS c FROM customer_sessions WHERE customer_id = ?', [reg.body.customerId]);
+    assert.equal(sessions.c, 0);
+    const audit = testDb.query('SELECT details FROM audit_logs WHERE entity_id = ?', [reg.body.customerId]);
+    assert.ok(audit.every(a => !a.details.includes('delete.me') && !a.details.includes('9811122233')));
+
+    const me = await request('/api/v1/customer/me', { headers: auth });
+    assert.equal(me.status, 401);
+    const login = await request('/api/v1/customer/login', { method: 'POST', body: { identifier: 'delete.me@example.com', password: 'Password123!' } });
+    assert.equal(login.status, 401);
+    const reRegister = await request('/api/v1/customer/register', {
+      method: 'POST',
+      body: { name: 'Back Again', email: 'delete.me@example.com', mobileNumber: '9811122233', password: 'Password123!' }
+    });
+    assert.equal(reRegister.status, 201, 'freed email and mobile can sign up again');
+  });
+
+  test('POST /api/v1/pollers/events refuses observations without the observer service token', async () => {
+    const res = await request('/api/v1/pollers/events', {
+      method: 'POST',
+      headers: { authorization: '' },
+      body: { source: 'SMS', receivingAccountId: '00000000-0000-0000-0000-000000000002', rawText: 'Rs 10.00 credited UPI Ref 123456789012' }
+    });
+    assert.equal(res.status, 401);
+  });
+
+  describe('Pre-deploy hardening', () => {
+    async function withEnv(vars, fn) {
+      const saved = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+      Object.assign(process.env, vars);
+      try {
+        return await fn();
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
+      }
+    }
+
+    test('customer login allows 5 attempts per minute per IP, then 429', () => withEnv({ YOUPI_ENFORCE_RATE_LIMITS: '1' }, async () => {
+      const attempt = ip => request('/api/v1/customer/login', {
+        method: 'POST', headers: { 'x-forwarded-for': ip }, body: { identifier: 'nobody@example.com', password: 'wrong-password' }
+      });
+      for (let i = 0; i < 5; i += 1) {
+        assert.equal((await attempt('203.0.113.10')).status, 401);
+      }
+      const blocked = await attempt('203.0.113.10');
+      assert.equal(blocked.status, 429);
+      assert.equal(blocked.headers['retry-after'], '60');
+      assert.equal((await attempt('203.0.113.11')).status, 401, 'another IP is not affected');
+    }));
+
+    test('OTP verification is limited per mobile number even across IPs', () => withEnv({ YOUPI_ENFORCE_RATE_LIMITS: '1' }, async () => {
+      const statuses = [];
+      for (let i = 0; i < 6; i += 1) {
+        const res = await request('/api/v1/customer/verify-otp', {
+          method: 'POST', headers: { 'x-forwarded-for': `198.51.100.${i}` }, body: { mobileNumber: '9833344455', otp: '000000' }
+        });
+        statuses.push(res.status);
+      }
+      assert.deepEqual(statuses, [400, 400, 400, 400, 400, 429]);
+    }));
+
+    test('every response carries the security headers', async () => {
+      for (const path of ['/health', '/api/v1/admin/session']) {
+        const res = await request(path, { headers: { authorization: '' } });
+        assert.equal(res.headers['x-content-type-options'], 'nosniff');
+        assert.equal(res.headers['x-frame-options'], 'DENY');
+        assert.equal(res.headers['strict-transport-security'], 'max-age=31536000');
+        assert.match(res.headers['content-security-policy'], /script-src 'self'/);
+        assert.match(res.headers['content-security-policy'], /frame-ancestors 'none'/);
+      }
+    });
+
+    test('CORS reflects only origins listed in ALLOWED_ORIGINS', () => withEnv({ ALLOWED_ORIGINS: 'https://shop.example.com' }, async () => {
+      const allowed = await request('/health', { headers: { origin: 'https://shop.example.com' } });
+      assert.equal(allowed.headers['access-control-allow-origin'], 'https://shop.example.com');
+      assert.equal(allowed.headers.vary, 'Origin');
+      const other = await request('/health', { headers: { origin: 'https://evil.example' } });
+      assert.equal(other.headers['access-control-allow-origin'], undefined);
+      assert.equal(other.headers['access-control-allow-credentials'], undefined);
+    }));
+  });
+
+  describe('Deep security audit fixes', () => {
+    const noAuth = { authorization: '' };
+
+    test('payment creation rejects markup order ids, javascript: return URLs, unknown methods and foreign customerIds', async () => {
+      const bad = [
+        { orderId: '<img src=x onerror=alert(1)>', amount: '10.00' },
+        { orderId: 'OK-1', amount: '10.00', returnUrl: 'javascript:alert(1)' },
+        { orderId: 'OK-2', amount: '10.00', method: '<b>FREE</b>' }
+      ];
+      for (const body of bad) {
+        const res = await request('/api/v1/payments', { method: 'POST', body });
+        assert.equal(res.status, 400, JSON.stringify(body));
+      }
+      const foreign = await request('/api/v1/payments', { method: 'POST', body: { orderId: 'OK-3', amount: '10.00', customerId: '00000000-0000-0000-0000-000000000002' } });
+      assert.equal(foreign.status, 401, 'a customerId without that customer\'s login is refused');
+    });
+
+    test('device lookups and the live payment list need admin or observer credentials', async () => {
+      for (const path of ['/api/v1/devices/any-id', '/api/v1/devices/customer/any-id', '/api/v1/pollers/active-window']) {
+        const res = await request(path, { headers: noAuth });
+        assert.equal(res.status, 401, path);
+      }
+      const asObserver = await request('/api/v1/pollers/active-window', { headers: { authorization: `Bearer ${signAdminSession('service:test')}` } });
+      assert.equal(asObserver.status, 200);
+    });
+
+    test('Android observations without a signature are refused even for a real device id', async () => {
+      testDb.execute(`INSERT INTO android_devices (id, merchant_id, device_name, device_model, signing_key_hash, is_active, last_heartbeat_at, created_at)
+        VALUES ('dev-unsigned-test', '00000000-0000-0000-0000-000000000001', 'Test', 'Pixel', 'key', 1, datetime('now'), datetime('now'))`);
+      const res = await request('/api/v1/pollers/android/events', {
+        method: 'POST',
+        headers: { 'x-device-id': 'dev-unsigned-test' },
+        body: { body: 'Rs 10.00 credited to your account via UPI Ref 123456789012' }
+      });
+      assert.equal(res.status, 401);
+    });
+
+    test('customer names with markup are refused at sign-up', async () => {
+      const res = await request('/api/v1/customer/register', {
+        method: 'POST',
+        body: { name: '<img src=x onerror=alert(1)>', email: 'xss.name@example.com', mobileNumber: '9855566677', password: 'Password123!' }
+      });
+      assert.equal(res.status, 400);
+    });
+  });
+
+  describe('Attacker pass fixes', () => {
+    async function customer(mobile) {
+      const reg = await request('/api/v1/customer/register', {
+        method: 'POST', body: { name: `User ${mobile}`, email: `u${mobile}@example.com`, mobileNumber: mobile, password: 'Password123!' }
+      });
+      return reg.body.token;
+    }
+
+    test("another customer cannot cancel, expire or switch someone's bound payment", async () => {
+      const owner = await customer('9866600011');
+      const attacker = await customer('9866600022');
+      const pay = await request('/api/v1/payments', { method: 'POST', body: { orderId: 'OWNED-1', amount: '20.00' } });
+      const pid = pay.body.paymentId;
+      await request(`/api/v1/checkout/${pid}/bind-customer`, { method: 'POST', body: { token: owner } });
+      for (const action of ['cancel', 'expire', 'select-method', 'confirm-cod']) {
+        const res = await request(`/api/v1/checkout/${pid}/${action}`, { method: 'POST', headers: { authorization: `Bearer ${attacker}` }, body: { method: 'COD' } });
+        assert.equal(res.status, 403, action);
+        const anon = await request(`/api/v1/checkout/${pid}/${action}`, { method: 'POST', body: { method: 'COD' } });
+        assert.equal(anon.status, 401, `${action} anonymous`);
+      }
+      const ownCancel = await request(`/api/v1/checkout/${pid}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${owner}` } });
+      assert.equal(ownCancel.status, 200);
+    });
+
+    test('observer service tokens cannot use the admin API', async () => {
+      const res = await request('/api/v1/admin/all-settings', { headers: { authorization: `Bearer ${signAdminSession('service:gmail-observer')}` } });
+      assert.equal(res.status, 403);
+      const allowed = await request('/api/v1/admin/gmail/credentials', { headers: { authorization: `Bearer ${signAdminSession('service:gmail-observer')}` } });
+      assert.equal(allowed.status, 200);
+    });
+
+    test('payment creation is capped: size, amount and rate', async () => {
+      const big = await request('/api/v1/payments', { method: 'POST', body: { orderId: 'CAP-1', amount: '1.00', metadata: { blob: 'x'.repeat(9000) } } });
+      assert.equal(big.status, 400);
+      const huge = await request('/api/v1/payments', { method: 'POST', body: { orderId: 'CAP-2', amount: '99999999999999999999.99' } });
+      assert.equal(huge.status, 400);
+      const email = await request('/api/v1/customer/register', { method: 'POST', body: { name: 'Ok', email: '"<svg/onload=alert(1)>"@example.com', mobileNumber: '9866600033', password: 'Password123!' } });
+      assert.equal(email.status, 400);
+
+      const saved = process.env.YOUPI_ENFORCE_RATE_LIMITS;
+      process.env.YOUPI_ENFORCE_RATE_LIMITS = '1';
+      try {
+        const statuses = [];
+        for (let i = 0; i < 61; i += 1) {
+          const res = await request('/api/v1/payments', { method: 'POST', headers: { 'x-forwarded-for': '203.0.113.77' }, body: { orderId: `RATE-${i}`, amount: '1.00' } });
+          statuses.push(res.status);
+        }
+        assert.equal(statuses.at(-1), 429);
+        assert.ok(statuses.slice(0, 60).every(code => code === 201 || code === 200));
+      } finally {
+        if (saved === undefined) delete process.env.YOUPI_ENFORCE_RATE_LIMITS; else process.env.YOUPI_ENFORCE_RATE_LIMITS = saved;
+      }
+    });
+  });
+
   describe('Admin authentication', () => {
     const anonymous = { authorization: '' };
     const protectedRoutes = [
@@ -859,10 +1118,15 @@ describe('Payment API End-to-End HTTP Integration Tests', () => {
       const logout = await request('/api/v1/admin/logout', { method: 'POST', headers: { ...anonymous, cookie } });
       assert.equal(logout.status, 200);
       assert.match(logout.headers['set-cookie'][0], /Max-Age=0/);
+      const replay = await request('/api/v1/admin/all-settings', { headers: { ...anonymous, cookie } });
+      assert.equal(replay.status, 401, 'a copied cookie stops working after logout');
     });
 
-    test('public routes keep wildcard CORS', async () => {
+    test('public routes keep wildcard CORS in development when ALLOWED_ORIGINS is unset', async () => {
+      const saved = process.env.ALLOWED_ORIGINS;
+      delete process.env.ALLOWED_ORIGINS;
       const res = await request('/health', { headers: anonymous });
+      if (saved !== undefined) process.env.ALLOWED_ORIGINS = saved;
       assert.equal(res.headers['access-control-allow-origin'], '*');
     });
   });

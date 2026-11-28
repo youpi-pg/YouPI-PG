@@ -14,6 +14,15 @@
 (function (globalScope) {
   'use strict';
 
+  /** True only for absolute http(s) URLs: never follow javascript:, data: or other schemes. */
+  function isHttpUrl(value) {
+    try {
+      return ['http:', 'https:'].includes(new URL(String(value), window.location.href).protocol);
+    } catch {
+      return false;
+    }
+  }
+
   // Prevent multiple initializations
   if (globalScope.__YOUPI_SDK_INITIALIZED__) {
     return;
@@ -374,6 +383,8 @@
 
     _handleMessage(e) {
       if (!e.data || typeof e.data !== 'object') return;
+      // Only the checkout iframe this SDK opened may drive it (any other window could post fake events).
+      if (!this.iframe || e.source !== this.iframe.contentWindow) return;
 
       const event = e.data.event;
       const rawData = e.data.data || e.data;
@@ -437,7 +448,7 @@
           if (this.options.failedUrl) {
             const delim = this.options.failedUrl.includes('?') ? '&' : '?';
             window.location.href = `${this.options.failedUrl}${delim}order_id=${encodeURIComponent(result.order_id)}&reason=${encodeURIComponent(result.reason)}`;
-          } else if (payload.redirectUrl && payload.redirectUrl !== window.location.href && !payload.redirectUrl.includes('/checkout')) {
+          } else if (isHttpUrl(payload.redirectUrl) && payload.redirectUrl !== window.location.href && !payload.redirectUrl.includes('/checkout')) {
             window.location.href = payload.redirectUrl;
           }
         });
@@ -496,7 +507,7 @@
           if (this.options.cancelledUrl) {
             const delim = this.options.cancelledUrl.includes('?') ? '&' : '?';
             window.location.href = `${this.options.cancelledUrl}${delim}order_id=${encodeURIComponent(this.options.orderId || '')}`;
-          } else if (redirectUrl && redirectUrl !== window.location.href && !redirectUrl.includes('/checkout')) {
+          } else if (isHttpUrl(redirectUrl) && redirectUrl !== window.location.href && !redirectUrl.includes('/checkout')) {
             window.location.href = redirectUrl;
           }
         });

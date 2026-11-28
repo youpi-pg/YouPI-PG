@@ -1,6 +1,8 @@
 import { HttpServer } from '../server.js';
-import { toPaise, toRupeesString, resolveRuntimeUrls, PaymentStatus } from '@youpi/common';
-import { isTerminalStatus, toPublicOutcome } from '@youpi/core';
+import { readCustomerToken } from '../customer-session.js';
+import { clientIp, createRateLimiter, AUTH_RATE_LIMITS } from '../rate-limit.js';
+import { toPaise, toRupeesString, resolveRuntimeUrls, PaymentStatus, PaymentMethod, readAdminSession, clientErrorBody } from '@youpi/common';
+import { isTerminalStatus, toPublicOutcome, toMerchantMetadata } from '@youpi/core';
 
 /**
  * Registers merchant-facing payment routes.
@@ -15,6 +17,20 @@ import { isTerminalStatus, toPublicOutcome } from '@youpi/core';
  *   checkoutBaseUrl: string
  * }} ctx
  */
+const ORDER_ID_PATTERN = /^[A-Za-z0-9._:/#-]{1,64}$/;
+const MAX_METADATA_BYTES = 8 * 1024;
+// UPI caps a single payment at ₹1-5 lakh depending on category; anything above is a typo or an attack.
+const MAX_PAYMENT_PAISE = BigInt(Math.round(Number(process.env.MAX_PAYMENT_AMOUNT || 500000) * 100));
+const isPaymentCreateLimited = createRateLimiter(AUTH_RATE_LIMITS.paymentCreate);
+
+function isHttpUrl(value) {
+  try {
+    return ['http:', 'https:'].includes(new URL(String(value)).protocol);
+  } catch {
+    return false;
+  }
+}
+
 export function registerPaymentRoutes(server, ctx) {
   function resolveCheckoutBaseUrl(merchant) {
     if (merchant?.branding) {
@@ -45,8 +61,31 @@ export function registerPaymentRoutes(server, ctx) {
       return;
     }
 
+    if (isPaymentCreateLimited(clientIp(req))) {
+      res.setHeader('Retry-After', '60');
+      HttpServer.json(res, 429, { error: 'Too many payment requests. Please wait a minute.' });
+      return;
+    }
     if (!body.orderId || !body.amount) {
       HttpServer.json(res, 400, { error: 'Missing required fields: orderId and amount.' });
+      return;
+    }
+    if (body.metadata !== undefined && JSON.stringify(body.metadata).length > MAX_METADATA_BYTES) {
+      HttpServer.json(res, 400, { error: `metadata must be at most ${MAX_METADATA_BYTES} bytes of JSON.` });
+      return;
+    }
+    // Stored values that are later rendered or followed: a known method, and a return URL that is plain http(s).
+    if (body.method !== undefined && !Object.values(PaymentMethod).includes(body.method)) {
+      HttpServer.json(res, 400, { error: `method must be one of ${Object.values(PaymentMethod).join(', ')}` });
+      return;
+    }
+    if (body.returnUrl !== undefined && body.returnUrl !== null && !isHttpUrl(body.returnUrl)) {
+      HttpServer.json(res, 400, { error: 'returnUrl must be an http(s) URL.' });
+      return;
+    }
+    // The order id is shown on the admin dashboard and sent back to merchants, so only a plain token is accepted.
+    if (typeof body.orderId !== 'string' || !ORDER_ID_PATTERN.test(body.orderId)) {
+      HttpServer.json(res, 400, { error: 'orderId must be 1-64 characters: letters, digits and . _ : / # -' });
       return;
     }
 
@@ -136,7 +175,11 @@ export function registerPaymentRoutes(server, ctx) {
     try {
       amountPaise = toPaise(body.amount);
     } catch (err) {
-      HttpServer.json(res, 400, { error: err.message });
+      HttpServer.json(res, 400, clientErrorBody(err, 'POST /api/v1/payments'));
+      return;
+    }
+    if (amountPaise > MAX_PAYMENT_PAISE) {
+      HttpServer.json(res, 400, { error: `amount exceeds the maximum of ₹${Number(MAX_PAYMENT_PAISE / 100n)}.` });
       return;
     }
 
@@ -160,14 +203,14 @@ export function registerPaymentRoutes(server, ctx) {
       };
     }
 
-    // Resolve customer if provided (optional pre-existing customer)
-    let customerId = body.customerId || null;
-    if (!customerId && (body.customer?.mobileNumber || body.customer?.phoneNumber || body.customer?.email) && ctx.customerRepo) {
-      const ident = body.customer.email || body.customer.mobileNumber || body.customer.phoneNumber;
-      const existingCust = ctx.customerRepo.findByIdentifier(ident);
-      if (existingCust) {
-        customerId = existingCust.id;
-      }
+    // The payment is linked to a customer only through that customer's own login. A customerId, email or mobile
+    // in the body is never trusted: this endpoint is public, so that would let anyone attach someone else.
+    const callerToken = readCustomerToken(req);
+    const callerAuth = callerToken && ctx.customerSessionRepo ? ctx.customerSessionRepo.findByToken(callerToken) : null;
+    const customerId = callerAuth?.customer?.id || null;
+    if (body.customerId && body.customerId !== customerId) {
+      HttpServer.json(res, customerId ? 403 : 401, { error: 'customerId must belong to the logged-in customer.' });
+      return;
     }
 
     // Server-side Ban Enforcement (Section 3)
@@ -208,7 +251,7 @@ export function registerPaymentRoutes(server, ctx) {
     // Digital UPI payments MUST ALWAYS start in status INITIATED without acquiring a concurrency slot or timer.
     // Only physical counter payments (CASH_COUNTER, CARD_COUNTER) start as ACTIVE (they do not use UPI slots).
     // The only exception for UPI auto-activation is explicit developer test suite flag: body.autoActivate === true.
-    const isExplicitTestAutoActivate = body.autoActivate === true || body.autoActivate === 'true';
+    const isExplicitTestAutoActivate = process.env.NODE_ENV === 'test' && (body.autoActivate === true || body.autoActivate === 'true');
     const shouldActivateNow = isCounterPayment || isExplicitTestAutoActivate;
     const initialStatus = isCounterPayment ? PaymentStatus.ACTIVE : PaymentStatus.INITIATED;
 
@@ -292,12 +335,17 @@ export function registerPaymentRoutes(server, ctx) {
       verificationTag: session.verificationTag || 'UNVERIFIED',
       completedAt: session.completedAt ? session.completedAt.toISOString() : null,
       returnUrl: session.returnUrl,
-      metadata: session.metadata
+      metadata: toMerchantMetadata(session.metadata)
     });
   });
 
   // GET /api/v1/payments/:id/cod (Developer COD Info Endpoint)
   server.get('/api/v1/payments/:id/cod', async (req, res, params) => {
+    // Order numbers are guessable; this lookup (payment id, amount, delivery contact) is for the merchant's back office.
+    if (!readAdminSession(req.headers)) {
+      HttpServer.json(res, 401, { error: 'Admin login required' });
+      return;
+    }
     const session = ctx.sessionRepo.findById(params.id);
     if (!session) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
@@ -305,7 +353,7 @@ export function registerPaymentRoutes(server, ctx) {
     }
 
     let customer = null;
-    if (session.customerId && ctx.customerRepo) {
+    if (session.customerId && ctx.customerRepo && readAdminSession(req.headers)) {
       const c = ctx.customerRepo.findById(session.customerId);
       if (c) {
         customer = {
@@ -329,12 +377,17 @@ export function registerPaymentRoutes(server, ctx) {
       isCod: session.method === 'COD',
       customer,
       placedAt: session.completedAt ? (session.completedAt.toISOString ? session.completedAt.toISOString() : session.completedAt) : (session.createdAt?.toISOString ? session.createdAt.toISOString() : session.createdAt),
-      metadata: session.metadata
+      metadata: toMerchantMetadata(session.metadata)
     });
   });
 
   // GET /api/v1/orders/:orderId/cod (Developer COD Info by Merchant Order ID)
   server.get('/api/v1/orders/:orderId/cod', async (req, res, params) => {
+    // Order numbers are guessable; this lookup (payment id, amount, delivery contact) is for the merchant's back office.
+    if (!readAdminSession(req.headers)) {
+      HttpServer.json(res, 401, { error: 'Admin login required' });
+      return;
+    }
     const merchantId = req.headers['x-merchant-id'] || req.query.merchantId;
     let merchant;
     if (merchantId) {
@@ -355,7 +408,7 @@ export function registerPaymentRoutes(server, ctx) {
     }
 
     let customer = null;
-    if (session.customerId && ctx.customerRepo) {
+    if (session.customerId && ctx.customerRepo && readAdminSession(req.headers)) {
       const c = ctx.customerRepo.findById(session.customerId);
       if (c) {
         customer = {
@@ -379,7 +432,7 @@ export function registerPaymentRoutes(server, ctx) {
       isCod: session.method === 'COD',
       customer,
       placedAt: session.completedAt ? (session.completedAt.toISOString ? session.completedAt.toISOString() : session.completedAt) : (session.createdAt?.toISOString ? session.createdAt.toISOString() : session.createdAt),
-      metadata: session.metadata
+      metadata: toMerchantMetadata(session.metadata)
     });
   });
 }

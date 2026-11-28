@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CoinWalletStoreServer } from './server.js';
+import { resolveBindHost } from '@youpi/common';
 
 export function startCoinWalletStore(port = null, options = {}) {
   const finalPort = port || Number(process.env.COIN_STORE_PORT || 5000);
@@ -8,7 +9,7 @@ export function startCoinWalletStore(port = null, options = {}) {
   const rawServer = storeServer.createServer();
 
   return new Promise(resolve => {
-    const instance = rawServer.listen(finalPort, () => {
+    const instance = rawServer.listen(finalPort, resolveBindHost(), () => {
       console.log(`[Coin Wallet Store] Demo Store online at http://localhost:${finalPort}`);
       resolve({
         server: storeServer,

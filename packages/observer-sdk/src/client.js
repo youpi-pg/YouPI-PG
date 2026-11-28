@@ -1,4 +1,14 @@
-import { generateHmac } from '@youpi/common';
+import { generateHmac, signAdminSession } from '@youpi/common';
+
+/**
+ * Authorization header for payment-api's observer endpoints (active-window, events): a short service token
+ * signed with the shared JWT_SECRET.
+ * @param {string} sourceName
+ * @returns {{ Authorization: string }}
+ */
+export function observerAuthHeaders(sourceName) {
+  return { Authorization: `Bearer ${signAdminSession(`service:${sourceName}`)}` };
+}
 
 export class PaymentObserverClient {
   /**
@@ -42,7 +52,8 @@ export class PaymentObserverClient {
 
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // Service token signed with the shared JWT_SECRET; payment-api rejects unsigned observations.
+      headers: { 'Content-Type': 'application/json', ...observerAuthHeaders(this.sourceName) },
       body: JSON.stringify(payload)
     });
 

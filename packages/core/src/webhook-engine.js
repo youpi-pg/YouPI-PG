@@ -2,6 +2,25 @@ import crypto from 'node:crypto';
 import { generateHmac, toRupeesString } from '@youpi/common';
 import { isTerminalStatus, toPublicOutcome } from './state-machine.js';
 
+
+const INTERNAL_METADATA_KEYS = new Set([
+  'receivingAccountSnapshot',
+  'replacedByDeviceId',
+  'replacedBySessionId',
+  'cancelledReason',
+  'reboundFromSessionId',
+  'reboundAt'
+]);
+
+/**
+ * The merchant's own metadata, without the keys the gateway adds for routing
+ * (receiving VPA/payee name, customer device id, internal session links).
+ * @param {Record<string, unknown> | null | undefined} metadata
+ * @returns {Record<string, unknown>}
+ */
+export function toMerchantMetadata(metadata) {
+  return Object.fromEntries(Object.entries(metadata || {}).filter(([key]) => !INTERNAL_METADATA_KEYS.has(key)));
+}
 export class WebhookEngine {
   /**
    * @param {{
@@ -39,7 +58,7 @@ export class WebhookEngine {
       currency: session.currency || 'INR',
       method: session.method || 'UPI',
       completedAt: session.completedAt ? session.completedAt.toISOString() : new Date().toISOString(),
-      metadata: session.metadata || {}
+      metadata: toMerchantMetadata(session.metadata)
     };
 
     const payloadString = JSON.stringify(payloadObj);

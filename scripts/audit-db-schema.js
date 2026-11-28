@@ -24,7 +24,8 @@ async function auditDatabase() {
   }
 
   console.log('\n--- MERCHANTS ---');
-  const merchants = db.query('SELECT id, business_name, slug, contact_email, webhook_url, branding FROM merchants');
+  // ids and names only: contact details and branding (Gmail tokens) are not printed
+  const merchants = db.query('SELECT id, business_name, slug FROM merchants');
   console.log(JSON.stringify(merchants, null, 2));
 
   console.log('\n--- RECEIVING ACCOUNTS ---');
@@ -34,7 +35,6 @@ async function auditDatabase() {
   console.log('\n--- CUSTOMERS ---');
   const customers = db.query('SELECT id, merchant_id, phone_number, full_name, created_at FROM customers');
   console.log(`Customer count: ${customers.length}`);
-  console.log(JSON.stringify(customers.slice(0, 5), null, 2));
 
   console.log('\n--- PAYMENT SESSIONS ---');
   const sessions = db.query('SELECT id, merchant_id, customer_id, order_id, amount_paise, status, method FROM payment_sessions');

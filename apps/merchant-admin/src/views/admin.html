@@ -2836,7 +2836,7 @@
               <input type="text" id="testSmsSender" value="HDFCBK" placeholder="Sender (e.g. HDFCBK)"
                 style="width:120px;" />
               <input type="text" id="testSmsBody"
-                value="Dear Customer, A/C *1234 credited by Rs 500.00 on 30-Sep-26 by UPI/9212339720/REF987654321 - HDFC Bank"
+                value="Dear Customer, A/C *1234 credited by Rs 500.00 on 30-Sep-26 by UPI/9000000001/REF987654321 - HDFC Bank"
                 placeholder="SMS Body" style="flex:1; min-width:240px;" />
               <button class="btn btn-primary" onclick="sendTestBankSms()">Dispatch</button>
             </div>
@@ -3191,7 +3191,7 @@
             <li>In <strong>Google Cloud Console</strong> &gt; <em>Credentials</em>, add this exact redirect URI:
               <code
                 style="color:#38bdf8; display:block; margin:0.2rem 0; background:#020617; padding:2px 6px; border-radius:4px;"
-                id="guideProdUri">https://pay-gmail.gauravtesting.online/oauth/callback</code>
+                id="guideProdUri">{{GMAIL_REDIRECT_URI}}</code>
             </li>
             <li>Under <em>OAuth consent screen</em> &gt; <em>Test users</em>, ensure your personal Gmail address is
               added.</li>
@@ -3966,7 +3966,7 @@
         const s = remainingSec % 60;
         content.innerHTML = `
         <div style="font-size:1.75rem; font-weight:800; color:#38bdf8;">₹${(Number(currentSlot.amountPaise) / 100).toFixed(2)}</div>
-        <div style="font-weight:700; margin:0.35rem 0;">Order #${currentSlot.orderId}</div>
+        <div style="font-weight:700; margin:0.35rem 0;">Order #${escapeHtml(currentSlot.orderId)}</div>
         <div class="badge badge-info">ACTIVE (⏱ ${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')} remaining)</div>
       `;
       } else {
@@ -3985,7 +3985,7 @@
         const remainingSec = currentSlot.processingExpiresAt ? Math.max(0, Math.ceil((new Date(currentSlot.processingExpiresAt).getTime() - Date.now()) / 1000)) : 0;
         content.innerHTML = `
         <div style="font-size:1.75rem; font-weight:800; color:#fbbf24;">₹${(Number(currentSlot.amountPaise) / 100).toFixed(2)}</div>
-        <div style="font-weight:700; margin:0.35rem 0;">Order #${currentSlot.orderId}</div>
+        <div style="font-weight:700; margin:0.35rem 0;">Order #${escapeHtml(currentSlot.orderId)}</div>
         <div class="badge badge-warning">VERIFYING (⏳ ${remainingSec}s remaining)</div>
       `;
       } else {
@@ -4004,7 +4004,7 @@
       tbody.innerHTML = queue.map(q => `
       <tr>
         <td><strong>#${q.queuePosition}</strong></td>
-        <td>Order #${q.orderId}</td>
+        <td>Order #${escapeHtml(q.orderId)}</td>
         <td>₹${(Number(q.amountPaise) / 100).toFixed(2)}</td>
         <td><span class="badge badge-warning">QUEUED</span></td>
         <td>${new Date(q.createdAt).toLocaleTimeString()}</td>
@@ -4083,7 +4083,7 @@
 
       tbody.innerHTML = pending.map(p => `
       <tr>
-        <td><strong>Order #${p.orderId}</strong></td>
+        <td><strong>Order #${escapeHtml(p.orderId)}</strong></td>
         <td><code style="font-size:0.75rem;">${p.id.substring(0, 16)}...</code></td>
         <td><strong style="color:#34d399; font-size:1.15rem;">₹${(Number(p.amountPaise) / 100).toFixed(2)}</strong></td>
         <td>
@@ -4161,14 +4161,14 @@
         }
         tbody.innerHTML = orders.map(o => `
         <tr>
-          <td><strong>Order #${o.orderId}</strong></td>
+          <td><strong>Order #${escapeHtml(o.orderId)}</strong></td>
           <td><code style="font-size:0.75rem;">${o.paymentId.substring(0, 16)}...</code></td>
           <td><strong style="color:#34d399; font-size:1.15rem;">₹${(Number(o.amountPaise) / 100).toFixed(2)}</strong></td>
           <td>${escapeHtml(o.customerName || 'Customer')}</td>
           <td>${escapeHtml(o.customerPhone || '-')}</td>
           <td>${new Date(o.placedAt).toLocaleTimeString()}</td>
           <td>
-            <a href="${API_BASE}/api/v1/orders/${o.orderId}/cod" target="_blank" class="btn btn-secondary" style="padding:0.25rem 0.5rem; font-size:0.75rem; text-decoration:none;">
+            <a href="${API_BASE}/api/v1/orders/${encodeURIComponent(o.orderId)}/cod" target="_blank" class="btn btn-secondary" style="padding:0.25rem 0.5rem; font-size:0.75rem; text-decoration:none;">
               API ↗
             </a>
           </td>
@@ -4202,10 +4202,10 @@
 
           return `
           <tr>
-            <td><strong>Order #${p.orderId}</strong></td>
+            <td><strong>Order #${escapeHtml(p.orderId)}</strong></td>
             <td><code>${p.id}</code></td>
             <td>₹${(Number(p.amountPaise) / 100).toFixed(2)}</td>
-            <td>${p.method}</td>
+            <td>${escapeHtml(p.method)}</td>
             <td><span class="badge ${p.status === 'SUCCESS' ? 'badge-success' : (p.status === 'ACTIVE' ? 'badge-info' : 'badge-danger')}">${p.status}</span></td>
             <td>${verifyBadge}</td>
             <td>${sourcesChips}</td>
@@ -5085,7 +5085,7 @@
 
     // --- GMAIL DIRECT API & AUTOMATED GOOGLE LOGIN ---
     function copyGmailRedirectUri() {
-      const uri = document.getElementById('gmailRedirectUriInput')?.value || 'https://pay-gmail.gauravtesting.online/oauth/callback';
+      const uri = document.getElementById('gmailRedirectUriInput')?.value || '{{GMAIL_REDIRECT_URI}}';
       navigator.clipboard.writeText(uri).then(() => {
         showAdminToast('Redirect URI copied to clipboard!');
       });
@@ -5215,7 +5215,7 @@
         if (document.getElementById('gmailClientSecretInput')) document.getElementById('gmailClientSecretInput').value = cfg.clientSecret || data.clientSecret || '';
         if (document.getElementById('gmailRefreshTokenInput')) document.getElementById('gmailRefreshTokenInput').value = cfg.refreshToken || '';
 
-        const redirectUri = data.redirectUri || 'https://pay-gmail.gauravtesting.online/oauth/callback';
+        const redirectUri = data.redirectUri || '{{GMAIL_REDIRECT_URI}}';
         if (document.getElementById('gmailRedirectUriInput')) document.getElementById('gmailRedirectUriInput').value = redirectUri;
         if (document.getElementById('guideProdUri')) document.getElementById('guideProdUri').textContent = redirectUri;
 
@@ -5549,9 +5549,9 @@
         const isCash = p.method === 'CASH_COUNTER';
         const methodLabel = isCash ? '💵 Cash at Till' : '💳 Card at Counter';
         const badgeClass = isCash ? 'cashier-badge-cash' : 'cashier-badge-card';
-        const orderIdStr = p.orderId ? (String(p.orderId).startsWith('#') ? p.orderId : `#${p.orderId}`) : `#${p.id.slice(0, 8)}`;
+        const orderIdStr = escapeHtml(p.orderId ? (String(p.orderId).startsWith('#') ? p.orderId : `#${p.orderId}`) : `#${p.id.slice(0, 8)}`);
         const amountStr = `₹${p.amount}`;
-        const customerText = p.customer && p.customer.name ? `${p.customer.name}` : 'Customer at Till';
+        const customerText = p.customer && p.customer.name ? escapeHtml(p.customer.name) : 'Customer at Till';
 
         if (isMinimized) {
           return `
@@ -6704,7 +6704,7 @@
           <td style="text-align:right;">
             <div style="display:inline-flex; gap:0.4rem;">
               <button class="btn btn-secondary" style="padding:0.3rem 0.6rem; font-size:0.75rem;" onclick="viewBanDetails('${u.id}')">🔍 Details</button>
-              <button class="btn btn-success" style="padding:0.3rem 0.6rem; font-size:0.75rem; background:#059669; border-color:#059669;" onclick="promptUnbanCustomer('${u.id}', '${escapeHtml(u.name || '')}', '${escapeHtml(u.phone || u.mobileNumber || '')}')">🔓 Unban</button>
+              <button class="btn btn-success" style="padding:0.3rem 0.6rem; font-size:0.75rem; background:#059669; border-color:#059669;" data-id="${escapeHtml(u.id)}" data-name="${escapeHtml(u.name || '')}" data-phone="${escapeHtml(u.phone || u.mobileNumber || '')}" onclick="promptUnbanCustomer(this.dataset.id, this.dataset.name, this.dataset.phone)">🔓 Unban</button>
             </div>
           </td>
         </tr>

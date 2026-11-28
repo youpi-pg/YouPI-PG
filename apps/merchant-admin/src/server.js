@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDatabase, MerchantRepository, SupportTicketRepository } from '@youpi/db';
-import { readAdminSession } from '@youpi/common';
+import { readAdminSession, applySecurityHeaders, setAdminSessionRevocationCheck, resolveGmailRedirectUri } from '@youpi/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +27,8 @@ export class AdminServer {
    */
   constructor(options = {}) {
     this.db = options.db || getDatabase();
+    const db = this.db;
+    setAdminSessionRevocationCheck(jti => Boolean(db.queryOne('SELECT 1 AS revoked FROM revoked_admin_sessions WHERE jti = ?', [jti])));
     this.apiBaseUrl = options.apiBaseUrl || process.env.BASE_PAYMENT_API_URL || 'http://localhost:6100';
     this.merchantRepo = new MerchantRepository(this.db);
     this.ticketRepo = new SupportTicketRepository(this.db);
@@ -44,11 +46,15 @@ export class AdminServer {
     // This completely eliminates CORS errors, tunnel downtime 530s, and cross-origin failures.
     const clientApiBase = '';
     html = html.replaceAll('{{API_BASE_URL}}', clientApiBase);
+    const merchant = this.merchantRepo.getDefault ? this.merchantRepo.getDefault() : this.merchantRepo.findAll()[0];
+    const gmailRedirect = resolveGmailRedirectUri(merchant?.branding).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+    html = html.replaceAll('{{GMAIL_REDIRECT_URI}}', () => gmailRedirect);
     return html;
   }
 
   createServer() {
     return http.createServer(async (req, res) => {
+      applySecurityHeaders(res);
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
 
@@ -68,7 +74,7 @@ export class AdminServer {
 
       // Routes served by merchant-admin itself need the session that payment-api's /api/v1/admin/login sets.
       const isOwnAdminRoute = pathname === '/api/admin/tickets' || pathname.startsWith('/api/services') || pathname === '/api/logs/stream';
-      if (isOwnAdminRoute && !readAdminSession(req.headers)) {
+      if (isOwnAdminRoute && !readAdminSession(req.headers)?.sub?.match(/^(?!service:)/)) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Admin login required' }));
         return;
@@ -94,7 +100,8 @@ export class AdminServer {
           path: req.url,
           method: req.method,
           headers: {
-            ...req.headers,
+            // visitors must not claim to be our server-side render
+            ...Object.fromEntries(Object.entries(req.headers).filter(([name]) => name !== 'x-internal-render')),
             host: `localhost:${ccPort}`
           }
         }, (proxyRes) => {
@@ -105,7 +112,7 @@ export class AdminServer {
         proxyReq.on('error', (err) => {
           if (!res.headersSent) {
             res.writeHead(502, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Control center supervisor unavailable', details: err.message }));
+            res.end(JSON.stringify({ error: 'Control center supervisor unavailable' }));
           }
         });
 
@@ -125,7 +132,8 @@ export class AdminServer {
           path: req.url,
           method: req.method,
           headers: {
-            ...req.headers,
+            // visitors must not claim to be our server-side render
+            ...Object.fromEntries(Object.entries(req.headers).filter(([name]) => name !== 'x-internal-render')),
             'x-merchant-id': req.headers['x-merchant-id'] || defaultMerchantId,
             host: `localhost:${targetPort}`,
             'x-forwarded-host': req.headers.host || '',
@@ -139,7 +147,7 @@ export class AdminServer {
         proxyReq.on('error', (err) => {
           if (!res.headersSent) {
             res.writeHead(502, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Gateway API unavailable', details: err.message }));
+            res.end(JSON.stringify({ error: 'Gateway API unavailable' }));
           }
         });
 
@@ -166,8 +174,7 @@ export class AdminServer {
           res.writeHead(200, {
             'Content-Type': 'application/vnd.android.package-archive',
             'Content-Disposition': 'attachment; filename="youpi-sms-gateway.apk"',
-            'Content-Length': stat.size,
-            'Access-Control-Allow-Origin': '*'
+            'Content-Length': stat.size
           });
           const stream = fs.createReadStream(apkPath);
           stream.pipe(res);

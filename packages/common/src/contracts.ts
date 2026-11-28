@@ -139,7 +139,8 @@ export function normalizeEmail(email: string | null | undefined): string {
 export function isValidEmail(email: string | null | undefined): boolean {
   const norm = normalizeEmail(email);
   if (!norm) return false;
-  return /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(norm);
+  // Plain addresses only: quoted local parts like "<svg onload>"@x.com are valid RFC but never needed here.
+  return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(norm);
 }
 
 /**

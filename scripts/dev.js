@@ -21,7 +21,7 @@ const tunnelCmd = process.env.CLOUDFLARE_TUNNEL_COMMAND || branding.cloudflareTu
 
 if (tunnelCmd && tunnelCmd.trim()) {
   console.log(`\n[☁️ Cloudflare Tunnel] Executing tunnel command before starting services:`);
-  console.log(`   > ${tunnelCmd.trim()}`);
+  console.log(`   > ${tunnelCmd.trim().replace(/(--token[\s=]+)\S+/g, '$1[REDACTED]')}`);
   const isWindows = process.platform === 'win32';
   const shell = isWindows ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh';
   const shellArgs = isWindows ? ['/c', tunnelCmd.trim()] : ['-c', tunnelCmd.trim()];

@@ -1,5 +1,7 @@
 import { HttpServer } from '../server.js';
 import { generateFingerprintHash, normalizeDeviceSignals, verifyDeviceSignature } from '@youpi/core';
+import { readCustomerToken } from '../customer-session.js';
+import { readAdminSession } from '@youpi/common';
 
 /**
  * Registers device identity and cryptographic binding routes.
@@ -34,17 +36,12 @@ export function registerDeviceRoutes(server, ctx) {
     const fingerprintHash = body.fingerprintHash || generateFingerprintHash(clientSignals);
     const normalized = normalizeDeviceSignals(clientSignals);
 
-    // Optional customer association from body or authorization token
-    let customerId = body.customerId || null;
-    if (!customerId) {
-      const authHeader = req.headers['authorization'] || '';
-      if (authHeader.startsWith('Bearer ') && ctx.customerSessionRepo) {
-        const token = authHeader.slice(7).trim();
-        const authCtx = ctx.customerSessionRepo.findByToken(token);
-        if (authCtx?.customer) {
-          customerId = authCtx.customer.id;
-        }
-      }
+    // Customer association only from the caller's own session (a body customerId would let anyone
+    // link a device to someone else's account).
+    let customerId = null;
+    const token = readCustomerToken(req);
+    if (token && ctx.customerSessionRepo) {
+      customerId = ctx.customerSessionRepo.findByToken(token)?.customer?.id || null;
     }
 
     // Check if device with this exact public key already exists
@@ -135,7 +132,6 @@ export function registerDeviceRoutes(server, ctx) {
     HttpServer.json(res, isValid ? 200 : 401, {
       valid: isValid,
       deviceId: device.id,
-      customerId: device.customerId,
       tokenValid,
       signatureValid
     });
@@ -143,6 +139,10 @@ export function registerDeviceRoutes(server, ctx) {
 
   // 3. GET /api/v1/devices/:id
   server.get('/api/v1/devices/:id', async (req, res, params) => {
+    if (!readAdminSession(req.headers)) {
+      HttpServer.json(res, 401, { error: 'Admin login required' });
+      return;
+    }
     const device = ctx.deviceRepo.findById(params.id);
     if (!device) {
       HttpServer.json(res, 404, { error: 'Device not found' });
@@ -164,6 +164,10 @@ export function registerDeviceRoutes(server, ctx) {
 
   // 4. GET /api/v1/devices/customer/:customerId
   server.get('/api/v1/devices/customer/:customerId', async (req, res, params) => {
+    if (!readAdminSession(req.headers)) {
+      HttpServer.json(res, 401, { error: 'Admin login required' });
+      return;
+    }
     const devices = ctx.deviceRepo.findByCustomerId(params.customerId);
     HttpServer.json(res, 200, {
       customerId: params.customerId,

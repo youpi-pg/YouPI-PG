@@ -82,6 +82,8 @@ export function runMigrations(targetDb) {
   try { db.exec("CREATE INDEX IF NOT EXISTS idx_security_events_session ON security_events (payment_session_id);"); } catch {}
   try { db.exec("CREATE INDEX IF NOT EXISTS idx_security_events_type ON security_events (event_type);"); } catch {}
   try { db.exec("ALTER TABLE payment_sessions ADD COLUMN device_id TEXT REFERENCES devices(id);"); } catch {}
+  // Admin sessions revoked by logout, kept until the token would have expired anyway.
+  db.exec('CREATE TABLE IF NOT EXISTS revoked_admin_sessions (jti TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);');
   try { db.exec(`
     CREATE TABLE IF NOT EXISTS devices (
       id TEXT PRIMARY KEY,
@@ -148,15 +150,15 @@ export function runMigrations(targetDb) {
     });
   }
 
-  // Seed default customer if none exists
+  // Seed a fictional demo customer if none exists (checked by id so older databases don't collide).
   const customerRepo = new CustomerRepository(db);
-  const existingCust = customerRepo.findByMobile('9212339720');
-  if (!existingCust) {
+  const DEMO_CUSTOMER_ID = '00000000-0000-0000-0000-000000000002';
+  if (!customerRepo.findById(DEMO_CUSTOMER_ID)) {
     customerRepo.create({
-      id: '00000000-0000-0000-0000-000000000002',
-      name: 'Gaurav Mehra',
-      email: 'gauravmehra09876@gmail.com',
-      mobileNumber: '9212339720',
+      id: DEMO_CUSTOMER_ID,
+      name: 'Demo Customer',
+      email: 'demo.customer@example.com',
+      mobileNumber: '9000000001',
       isPhoneVerified: true
     });
   }

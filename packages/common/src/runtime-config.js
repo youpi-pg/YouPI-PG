@@ -230,3 +230,45 @@ export function resolvePairingUrl(options = {}) {
   const urls = resolveRuntimeUrls(options);
   return urls.apiUrl || 'http://localhost:6100';
 }
+
+/**
+ * Startup guard: in production a service refuses to start when any variable it cannot work without is unset,
+ * naming every missing one at once. Elsewhere it only reports them (secrets get per-process dev values).
+ * @param {string} service
+ * @param {string[]} names
+ * @returns {string[]} the missing names
+ */
+export function assertRequiredEnv(service, names) {
+  const missing = names.filter(name => !process.env[name]);
+  if (missing.length > 0 && process.env.NODE_ENV === 'production') {
+    throw new Error(`[${service}] Refusing to start: set ${missing.join(', ')} in the environment.`);
+  }
+  return missing;
+}
+
+/**
+ * Network interface a service listens on. Production traffic arrives through the Cloudflare tunnel or a
+ * reverse proxy on this machine, so raw ports stay on loopback; internal services (observers, control
+ * center) always do. BIND_HOST overrides both (e.g. 0.0.0.0 behind a proxy on another host).
+ * @param {{ internal?: boolean }} [options]
+ * @returns {string}
+ */
+export function resolveBindHost({ internal = false } = {}) {
+  if (process.env.BIND_HOST) return process.env.BIND_HOST;
+  return internal || process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0';
+}
+
+/**
+ * Gmail OAuth redirect URI: GMAIL_OAUTH_REDIRECT_URI, else the gmail route on the configured Cloudflare domain,
+ * else the local observer (development). Google must have the same value registered for the OAuth client.
+ * @param {Record<string, any>} [branding] merchant branding (cloudflareDomain / deploymentPrefix)
+ * @returns {string}
+ */
+export function resolveGmailRedirectUri(branding = {}) {
+  if (process.env.GMAIL_OAUTH_REDIRECT_URI) return process.env.GMAIL_OAUTH_REDIRECT_URI;
+  const gmailRoute = deriveCloudflareRoutes({
+    domain: branding.cloudflareDomain || branding.domainTld || process.env.CLOUDFLARE_DOMAIN,
+    prefix: branding.deploymentPrefix || branding.domainPrefix || process.env.DEPLOYMENT_PREFIX
+  }).find(route => route.role === 'gmail');
+  return gmailRoute ? `${gmailRoute.publicUrl}/oauth/callback` : `http://localhost:${SERVICE_PORTS.GMAIL}/oauth/callback`;
+}

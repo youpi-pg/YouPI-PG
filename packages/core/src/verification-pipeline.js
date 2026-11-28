@@ -300,7 +300,7 @@ export class PaymentVerificationPipeline {
       const cleanSender = (sender || '').trim();
       const digitsOnly = cleanSender.replace(/[\s+-]/g, '');
 
-      // Pure numeric check: Any string consisting solely of numbers (personal mobile numbers like 9212339720 or +91...)
+      // Pure numeric check: Any string consisting solely of numbers (personal mobile numbers like 9000000001 or +91...)
       const isPureNumeric = /^\d+$/.test(digitsOnly) && !/[a-zA-Z]/.test(cleanSender);
 
       if (isPureNumeric) {
@@ -905,7 +905,8 @@ export class PaymentVerificationPipeline {
             entityId: session.id,
             action: 'TEST_MODE_FRAUD_FLAGGED_BAN_SUPPRESSED',
             actorType: 'SYSTEM',
-            details: { threatType, customerId: customer.id, evidence }
+            // The full evidence (raw message, contact details, device) lives in security_events only.
+            details: { threatType, customerId: customer.id }
           });
         }
       } else {
@@ -933,7 +934,7 @@ export class PaymentVerificationPipeline {
             entityId: customer.id,
             action: 'CUSTOMER_AUTOMATICALLY_BANNED',
             actorType: 'SYSTEM',
-            details: { threatType, rawText, evidence }
+            details: { threatType }
           });
         }
 

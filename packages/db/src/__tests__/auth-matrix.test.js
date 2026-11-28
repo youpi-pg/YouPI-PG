@@ -138,7 +138,7 @@ test('Full 53-Point Customer Identity, Authentication & Payment Invariant Matrix
     const custInDb = testDb.queryOne('SELECT * FROM customers WHERE id = ?', [reg1.body.customer.id]);
     assert.ok(custInDb.password_hash);
     assert.notEqual(custInDb.password_hash, 'StrongPassword123!');
-    assert.ok(custInDb.password_hash.includes(':'));
+    assert.ok(custInDb.password_hash.startsWith('scrypt$'));
 
     // 3. Plaintext password is never persisted or returned
     assert.equal(reg1.body.password, undefined);
@@ -391,7 +391,7 @@ test('Full 53-Point Customer Identity, Authentication & Payment Invariant Matrix
     const tamperRes = await httpReq('POST', `${apiBase}/api/v1/checkout/${unauthPayment.paymentId}/bind-customer`, {
       customerId: reg2.body.customer.id
     });
-    assert.equal(tamperRes.status, 409);
+    assert.equal(tamperRes.status, 401, 'a bare customerId is never accepted as identity');
     assert.equal(sessionRepo.findById(unauthPayment.paymentId).customerId, reg1.body.customer.id);
 
     // 36. Existing payment verification continues working
@@ -546,7 +546,7 @@ test('Full 53-Point Customer Identity, Authentication & Payment Invariant Matrix
     assert.equal(dashSettings.body.businessName, 'Nova Commerce Ltd');
 
     // 52. Observer services work
-    const pollerActive = await httpReq('GET', `${apiBase}/api/v1/pollers/active-window`);
+    const pollerActive = await httpReq('GET', `${apiBase}/api/v1/pollers/active-window`, null, { Authorization: `Bearer ${signAdminSession('service:test-observer')}` });
     assert.equal(pollerActive.status, 200);
     assert.ok(Array.isArray(pollerActive.body.sessions));
 

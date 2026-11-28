@@ -1713,7 +1713,6 @@ app.post('/api/youpi-webhook', express.raw({ type: 'application/json' }), (req, 
         modal.classList.remove('active');
       }
     }
-    }
 
     // --- AMOUNT MODIFIER & BUY BOX ---
     function selectAmount(amt, chipEl) {
@@ -1810,7 +1809,7 @@ app.post('/api/youpi-webhook', express.raw({ type: 'application/json' }), (req, 
 
     // --- OFFICIAL BROWSER PAYMENT EVENT LISTENERS ---
     window.addEventListener('youpi:payment:success', function(e) {
-      console.log('[YOUPI PG Event] youpi:payment:success', e.detail);
+      console.log('[YOUPI PG Event] youpi:payment:success', e.detail?.order_id, e.detail?.status);
       const res = e.detail;
       fetch('/api/verify-payment', {
         method: 'POST',
@@ -1842,7 +1841,7 @@ app.post('/api/youpi-webhook', express.raw({ type: 'application/json' }), (req, 
     });
 
     window.addEventListener('youpi:payment:cancelled', function(e) {
-      console.log('[YOUPI PG Event] youpi:payment:cancelled', e.detail);
+      console.log('[YOUPI PG Event] youpi:payment:cancelled', e.detail?.order_id, e.detail?.status);
     });
 
     function showCelebrationModal(orderId, paymentId, amount) {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { hashPassword, verifyPassword, normalizeEmail, normalizeMobile, isValidEmail, isValidMobile, isValidPassword } from '@youpi/common';
+import { hashPassword, verifyPassword, needsPasswordRehash, normalizeEmail, normalizeMobile, isValidEmail, isValidMobile, isValidPassword } from '@youpi/common';
 
 export class CustomerRepository {
   /**
@@ -171,11 +171,16 @@ export class CustomerRepository {
     const isValid = verifyPassword(password, customer.passwordHash);
     if (!isValid) return null;
 
-    // Update last_login_at
+    // Update last_login_at, and move legacy PBKDF2 hashes to scrypt now that we hold the plaintext.
     const now = new Date().toISOString();
     try {
       this.db.execute('UPDATE customers SET last_login_at = ?, updated_at = ? WHERE id = ?', [now, now, customer.id]);
-    } catch {}
+      if (needsPasswordRehash(customer.passwordHash)) {
+        this.db.execute('UPDATE customers SET password_hash = ? WHERE id = ?', [hashPassword(password), customer.id]);
+      }
+    } catch (err) {
+      console.warn(`[CustomerRepository] Post-login update failed for customer ${customer.id}: ${err.message}`);
+    }
 
     const { passwordHash, ...safeCustomer } = customer;
     safeCustomer.lastLoginAt = new Date(now);
@@ -225,6 +230,33 @@ export class CustomerRepository {
       [now, now, customer.id]
     );
     return this.findById(customer.id);
+  }
+
+  /**
+   * Account deletion: erases a customer's personal data but keeps payment records (amounts, order ids,
+   * statuses) for accounting. The row stays as an anonymous stub so payment_sessions.customer_id still
+   * resolves. Sessions, devices, tickets and security events are deleted; audit details are blanked.
+   * @param {string} id
+   * @returns {boolean} true when a customer was anonymized
+   */
+  anonymize(id) {
+    const customer = this.findById(id);
+    if (!customer) return false;
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      this.db.execute('DELETE FROM customer_sessions WHERE customer_id = ?', [id]);
+      this.db.execute('UPDATE payment_sessions SET device_id = NULL WHERE device_id IN (SELECT id FROM devices WHERE customer_id = ?)', [id]);
+      this.db.execute('DELETE FROM devices WHERE customer_id = ?', [id]);
+      this.db.execute('DELETE FROM support_tickets WHERE customer_id = ?', [id]);
+      this.db.execute('DELETE FROM security_events WHERE customer_id = ?', [id]);
+      this.db.execute("UPDATE audit_logs SET details = '{}', ip_address = NULL WHERE entity_id = ? OR actor_id = ?", [id, id]);
+      this.db.execute(
+        `UPDATE customers SET name = 'Deleted customer', email = ?, mobile_number = ?, password_hash = NULL,
+           otp_code = NULL, otp_expires_at = NULL, last_device = NULL, status = 'DELETED', updated_at = ? WHERE id = ?`,
+        [`deleted-${id}@deleted.invalid`, `deleted-${id}`, now, id]
+      );
+    });
+    return true;
   }
 
   /**

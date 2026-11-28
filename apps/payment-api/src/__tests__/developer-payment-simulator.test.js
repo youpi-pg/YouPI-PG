@@ -9,6 +9,7 @@ describe('Feature 65: Developer Payment Simulator Integration & Acceptance Suite
   let apiInstance;
   let baseUrl;
   let testDb;
+  const loginToken = customerId => new CustomerSessionRepository(testDb, new CustomerRepository(testDb)).create({ customerId }).token;
   let merchantRepo;
   let sessionRepo;
   let customerRepo;
@@ -140,6 +141,7 @@ describe('Feature 65: Developer Payment Simulator Integration & Acceptance Suite
     // Create an active payment session for Mohit
     const payRes = await request('/api/v1/payments', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${loginToken(cust.id)}` },
       body: {
         orderId: 'ORD_SIM_TEST_01',
         amount: 499.00,

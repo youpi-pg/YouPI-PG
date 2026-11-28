@@ -1,5 +1,34 @@
 import { HttpServer } from '../server.js';
-import { toRupeesString, buildUpiUri, PaymentStatus, PaymentMethod, UPI_PROVIDERS } from '@youpi/common';
+import { readCustomerToken } from '../customer-session.js';
+import { toRupeesString, buildUpiUri, PaymentStatus, PaymentMethod, UPI_PROVIDERS, readAdminSession } from '@youpi/common';
+
+// Branding is also where admin settings store secrets (gmailConfig tokens, tunnel command, dev switches),
+// so public responses carry only the display keys the checkout page reads.
+const PUBLIC_BRANDING_KEYS = [
+  'appName', 'primaryColor', 'headerTheme', 'logoUrl', 'sidebarNotice', 'subbannerText', 'trustBadgeText',
+  'hideTrustBadge', 'hideSubbanner', 'hidePoweredBy', 'hideTimeSavingBanner', 'checkoutNotice', 'footerGuarantee',
+  'counterInstructions', 'cardCounterInstructions', 'privacyPolicyUrl', 'termsUrl', 'supportEmails',
+  'supportMobiles', 'sellingMode', 'enabledPaymentMethods'
+];
+
+function pickPublicBranding(branding = {}) {
+  return Object.fromEntries(PUBLIC_BRANDING_KEYS.filter(key => branding[key] !== undefined).map(key => [key, branding[key]]));
+}
+
+// The trigger-hook endpoint is public; only these short scalar fields from the client reach the audit log.
+const HOOK_DETAIL_KEYS = ['customerId', 'status', 'amount', 'method', 'isCod', 'reason', 'orderId', 'sessionId', 'action'];
+const MAX_HOOK_DETAIL_LENGTH = 100;
+
+function pickHookDetails(details) {
+  if (!details || typeof details !== 'object') return {};
+  return Object.fromEntries(HOOK_DETAIL_KEYS
+    .filter(key => ['string', 'number', 'boolean'].includes(typeof details[key]))
+    .map(key => [key, typeof details[key] === 'string' ? details[key].slice(0, MAX_HOOK_DETAIL_LENGTH) : details[key]]));
+}
+
+function toCustomerView(c) {
+  return { id: c.id, name: c.name, email: c.email, mobileNumber: c.mobileNumber, fullName: c.name, phoneNumber: c.mobileNumber };
+}
 import { validateSessionDeviceAccess } from '@youpi/core';
 
 /**
@@ -8,6 +37,8 @@ import { validateSessionDeviceAccess } from '@youpi/core';
  * 1. If session has no device binding yet, binds to requesting device if provided.
  * 2. If session is bound to Device A, Device B receives DUPLICATE_SESSION_DETECTED (HTTP 409).
  */
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
 function checkSessionDeviceAccess(session, req, body = null, ctx = null) {
   // If session is already in a terminal state, allow access so terminal status can be rendered
   if ([PaymentStatus.SUCCESS, PaymentStatus.FAILED, PaymentStatus.EXPIRED, PaymentStatus.CANCELLED].includes(session.status)) {
@@ -15,7 +46,7 @@ function checkSessionDeviceAccess(session, req, body = null, ctx = null) {
   }
 
   // Internal server-side HTML render calls bypass device blocking
-  if (req.headers['x-internal-render'] === 'true') {
+  if (req.headers['x-internal-render'] === 'true' && LOOPBACK.has(req.socket?.remoteAddress)) {
     return { allowed: true, boundDeviceId: session.deviceId };
   }
 
@@ -169,7 +200,7 @@ async function checkUpiServerHealth(ctx, enabledMethods = [], sellingMode = 'OFF
       `);
       if (activeAndroid) {
         smsHealthy = true;
-        smsReason = `Android SMS Gateway Active (${activeAndroid.device_name || 'Enrolled Device'})`;
+        smsReason = 'Android SMS Gateway Active';
       }
     }
   } catch (err) {}
@@ -313,6 +344,18 @@ async function checkUpiServerHealth(ctx, enabledMethods = [], sellingMode = 'OFF
 
 export function registerCheckoutRoutes(server, ctx) {
   // GET /api/v1/checkout/:id/state
+  // A payment bound to a customer can only be changed by that customer (or the admin). Knowing the payment id
+  // (from a shared link or a guessed order number) is enough to view it, never to cancel it or switch it to COD.
+  function rejectIfNotSessionOwner(session, req, res) {
+    if (!session.customerId || readAdminSession(req.headers)) return false;
+    const token = readCustomerToken(req);
+    const callerId = token && ctx.customerSessionRepo ? ctx.customerSessionRepo.findByToken(token)?.customer?.id : null;
+    if (callerId === session.customerId) return false;
+    req.resume();
+    HttpServer.json(res, callerId ? 403 : 401, { error: 'Please log in with the account that started this payment.' });
+    return true;
+  }
+
   server.get('/api/v1/checkout/:id/state', async (req, res, params) => {
     const session = ctx.sessionRepo.findById(params.id);
     if (!session) {
@@ -325,7 +368,6 @@ export function registerCheckoutRoutes(server, ctx) {
     const isSessionBlocked = session.status === 'BLOCKED' || (session.metadata?.banReason === 'FRAUDULENT_PAYMENT_INJECTION');
 
     if (isCustomerBanned || isSessionBlocked) {
-      const cust = session.customerId ? ctx.customerRepo.findById(session.customerId) : null;
       HttpServer.json(res, 200, {
         id: session.id,
         orderId: session.orderId,
@@ -333,13 +375,13 @@ export function registerCheckoutRoutes(server, ctx) {
         status: 'BLOCKED',
         isBanned: true,
         fraudDetected: true,
-        customerName: cust?.name || 'Customer',
+        customerName: 'Customer',
         blockedNotice: {
           title: 'FRAUDULENT ACTIVITY DETECTED',
           subtitle: 'Payment Session Terminated & Account Suspended',
           message: 'Our automated verification engine detected fraudulent payment activity associated with this account. Access has been immediately suspended while our security operations team investigates the issue.',
           investigating: true,
-          reason: cust?.banReason || 'FRAUDULENT_PAYMENT_INJECTION'
+          reason: (session.customerId && ctx.customerRepo.findById(session.customerId)?.banReason) || session.metadata?.banReason || 'FRAUDULENT_PAYMENT_INJECTION'
         }
       });
       return;
@@ -366,11 +408,11 @@ export function registerCheckoutRoutes(server, ctx) {
     // Terminal session handling: if session is terminal, return terminal state directly (CASE 4)
     if ([PaymentStatus.SUCCESS, PaymentStatus.FAILED, PaymentStatus.EXPIRED, PaymentStatus.CANCELLED].includes(session.status)) {
       const merchant = ctx.merchantRepo.findById(session.merchantId);
-      const branding = {
+      const branding = pickPublicBranding({
         appName: 'YOUPI PG',
         primaryColor: '#2563eb',
         ...(merchant?.branding || {})
-      };
+      });
       HttpServer.json(res, 200, {
         id: session.id,
         paymentId: session.id,
@@ -475,35 +517,13 @@ export function registerCheckoutRoutes(server, ctx) {
       }
     }
 
-    const authHeader = req.headers['authorization'] || '';
-    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : (req.headers['x-customer-token'] || null);
+    const bearerToken = readCustomerToken(req);
 
+    // Customer details go only to that customer's own session token; a payment link alone reveals nothing.
     let customer = null;
-    if (session.customerId && ctx.customerRepo) {
-      const c = ctx.customerRepo.findById(session.customerId);
-      if (c) {
-        customer = {
-          id: c.id,
-          name: c.name,
-          email: c.email,
-          mobileNumber: c.mobileNumber,
-          fullName: c.name,
-          phoneNumber: c.mobileNumber
-        };
-      }
-    } else if (!customer && bearerToken && ctx.customerSessionRepo) {
-      const authContext = ctx.customerSessionRepo.findByToken(bearerToken);
-      if (authContext?.customer) {
-        const c = authContext.customer;
-        customer = {
-          id: c.id,
-          name: c.name,
-          email: c.email,
-          mobileNumber: c.mobileNumber,
-          fullName: c.name,
-          phoneNumber: c.mobileNumber
-        };
-      }
+    const authContext = bearerToken && ctx.customerSessionRepo ? ctx.customerSessionRepo.findByToken(bearerToken) : null;
+    if (authContext?.customer && (!session.customerId || session.customerId === authContext.customer.id)) {
+      customer = toCustomerView(authContext.customer);
     }
 
     // Single active payment session check (Section 1 & 2)
@@ -603,7 +623,7 @@ export function registerCheckoutRoutes(server, ctx) {
       supportMobiles,
       privacyPolicyUrl,
       deviceId: session.deviceId || null,
-      branding
+      branding: pickPublicBranding(branding)
     });
   });
 
@@ -617,25 +637,21 @@ export function registerCheckoutRoutes(server, ctx) {
   // POST /api/v1/checkout/:id/bind-customer
   server.post('/api/v1/checkout/:id/bind-customer', async (req, res, params) => {
     const body = await HttpServer.parseBody(req);
-    const token = body.token || body.sessionToken || ((req.headers['authorization'] || '').startsWith('Bearer ') ? req.headers['authorization'].slice(7).trim() : null);
+    const token = body.token || body.sessionToken || readCustomerToken(req);
     const { customerId } = body;
 
-    let customer = null;
-    if (token && ctx.customerSessionRepo) {
-      const authContext = ctx.customerSessionRepo.findByToken(token);
-      if (!authContext) {
-        HttpServer.json(res, 401, { error: 'Invalid or expired customer session token.' });
-        return;
-      }
-      customer = authContext.customer;
-    } else if (customerId && ctx.customerRepo) {
-      customer = ctx.customerRepo.findById(customerId);
-    }
-
-    if (!customer) {
-      HttpServer.json(res, 400, { error: 'A valid customer session token or customerId is required.' });
+    // Only the logged-in customer can attach themselves; a customerId in the body is never trusted (IDOR).
+    const authContext = token && ctx.customerSessionRepo ? ctx.customerSessionRepo.findByToken(token) : null;
+    if (!authContext) {
+      HttpServer.json(res, 401, { error: 'Please log in to continue with this payment.' });
       return;
     }
+    const customer = authContext.customer;
+    if (customerId && customerId !== customer.id) {
+      HttpServer.json(res, 403, { error: 'This session belongs to a different customer.' });
+      return;
+    }
+    const customerView = toCustomerView(customer);
 
     const session = ctx.sessionRepo.findById(params.id);
     if (!session) {
@@ -690,14 +706,7 @@ export function registerCheckoutRoutes(server, ctx) {
         expiresAt: session.expiresAt,
         hasActiveSessionConflict,
         conflictingSession,
-        customer: {
-          id: customer.id,
-          name: customer.name,
-          email: customer.email,
-          mobileNumber: customer.mobileNumber,
-          fullName: customer.name,
-          phoneNumber: customer.mobileNumber
-        }
+        customer: customerView
       });
       return;
     }
@@ -766,7 +775,7 @@ export function registerCheckoutRoutes(server, ctx) {
         action: 'CUSTOMER_AUTHENTICATED_AND_BOUND',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { email: customer.email, mobileNumber: customer.mobileNumber, sessionStatus: queueResult.status, hasActiveSessionConflict }
+        details: { sessionStatus: queueResult.status, hasActiveSessionConflict }
       });
     }
 
@@ -777,14 +786,7 @@ export function registerCheckoutRoutes(server, ctx) {
       expiresAt: queueResult.expiresAt,
       hasActiveSessionConflict,
       conflictingSession,
-      customer: {
-        id: customer.id,
-        name: customer.name,
-        email: customer.email,
-        mobileNumber: customer.mobileNumber,
-        fullName: customer.name,
-        phoneNumber: customer.mobileNumber
-      }
+      customer: customerView
     });
   });
 
@@ -795,6 +797,7 @@ export function registerCheckoutRoutes(server, ctx) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
       return;
     }
+    if (rejectIfNotSessionOwner(session, req, res)) return;
 
     const deviceAccess = checkSessionDeviceAccess(session, req, null, ctx);
     if (!deviceAccess.allowed) {
@@ -882,6 +885,7 @@ export function registerCheckoutRoutes(server, ctx) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
       return;
     }
+    if (rejectIfNotSessionOwner(session, req, res)) return;
 
     const deviceAccess = checkSessionDeviceAccess(session, req, null, ctx);
     if (!deviceAccess.allowed) {
@@ -946,6 +950,7 @@ export function registerCheckoutRoutes(server, ctx) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
       return;
     }
+    if (rejectIfNotSessionOwner(session, req, res)) return;
 
     if ([PaymentStatus.SUCCESS, PaymentStatus.FAILED, PaymentStatus.EXPIRED, PaymentStatus.CANCELLED].includes(session.status)) {
       HttpServer.json(res, 200, {
@@ -978,6 +983,7 @@ export function registerCheckoutRoutes(server, ctx) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
       return;
     }
+    if (rejectIfNotSessionOwner(session, req, res)) return;
 
     const deviceAccess = checkSessionDeviceAccess(session, req, body, ctx);
     if (!deviceAccess.allowed) {
@@ -1194,6 +1200,7 @@ export function registerCheckoutRoutes(server, ctx) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
       return;
     }
+    if (rejectIfNotSessionOwner(session, req, res)) return;
 
     const deviceAccess = checkSessionDeviceAccess(session, req, null, ctx);
     if (!deviceAccess.allowed) {
@@ -1270,16 +1277,9 @@ export function registerCheckoutRoutes(server, ctx) {
     const updated = ctx.sessionRepo.findById(session.id);
 
     let customer = null;
-    if (updated.customerId && ctx.customerRepo) {
-      const c = ctx.customerRepo.findById(updated.customerId);
-      if (c) {
-        customer = {
-          id: c.id,
-          name: c.name,
-          email: c.email,
-          mobileNumber: c.mobileNumber
-        };
-      }
+    // The checkout only needs to know the order was placed; contact details stay with the admin view.
+    if (updated.customerId) {
+      customer = { id: updated.customerId };
     }
 
     if (ctx.auditRepo) {
@@ -1322,13 +1322,17 @@ export function registerCheckoutRoutes(server, ctx) {
 
   // GET /api/v1/checkout/:id/cod (Query COD order info)
   server.get('/api/v1/checkout/:id/cod', async (req, res, params) => {
+    if (!readAdminSession(req.headers)) {
+      HttpServer.json(res, 401, { error: 'Admin login required' });
+      return;
+    }
     const session = ctx.sessionRepo.findById(params.id);
     if (!session) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
       return;
     }
     let customer = null;
-    if (session.customerId && ctx.customerRepo) {
+    if (session.customerId && ctx.customerRepo && readAdminSession(req.headers)) {
       const c = ctx.customerRepo.findById(session.customerId);
       if (c) {
         customer = {
@@ -1360,6 +1364,7 @@ export function registerCheckoutRoutes(server, ctx) {
       HttpServer.json(res, 404, { error: `Payment session not found: ${params.id}` });
       return;
     }
+    if (rejectIfNotSessionOwner(session, req, res)) return;
 
     const deviceAccess = checkSessionDeviceAccess(session, req, null, ctx);
     if (!deviceAccess.allowed) {
@@ -1397,7 +1402,7 @@ export function registerCheckoutRoutes(server, ctx) {
         entityId: session.id,
         action: `HOOK_${action || 'USER_ACTION'}`,
         actorType: 'CUSTOMER',
-        details: details || {}
+        details: pickHookDetails(details)
       });
     }
 
@@ -1415,58 +1420,6 @@ export function registerCheckoutRoutes(server, ctx) {
       success: true,
       action: action || 'ACTION',
       timestamp: new Date().toISOString()
-    });
-  });
-
-  // POST /api/v1/checkout/:id/simulate-observation (Inject simulated SMS / Email observation)
-  server.post('/api/v1/checkout/:id/simulate-observation', async (req, res, params) => {
-    const session = ctx.sessionRepo.findById(params.id);
-    if (!session) {
-      HttpServer.json(res, 404, { error: 'Session not found' });
-      return;
-    }
-
-    const body = await HttpServer.parseBody(req);
-    const source = (body.source || 'SMS').toUpperCase();
-    const rawText = (body.rawText || body.message || body.text || '').toString();
-    const sender = (body.sender || '').toString();
-
-    if (!rawText) {
-      HttpServer.json(res, 400, { error: 'Missing message body' });
-      return;
-    }
-
-    const pipeline = ctx.pipeline;
-    if (!pipeline) {
-      HttpServer.json(res, 500, { error: 'Verification pipeline not available' });
-      return;
-    }
-
-    const result = pipeline.process({
-      source,
-      rawText,
-      sender,
-      paymentSessionId: session.id,
-      receivingAccountId: session.receivingAccountId,
-      isTest: Boolean(body.isTest),
-      testModeActive: Boolean(body.testModeActive)
-    });
-
-    if (result.status === 'REJECTED' && result.failingCondition === 'FRAUDULENT_PAYMENT_INJECTION') {
-      HttpServer.json(res, 403, {
-        status: 'BLOCKED',
-        isBanned: true,
-        fraudDetected: true,
-        reason: 'FRAUDULENT_PAYMENT_INJECTION',
-        error: 'FRAUDULENT_PAYMENT_INJECTION: Fake payment observation detected. User banned and session terminated.'
-      });
-      return;
-    }
-
-    HttpServer.json(res, 200, {
-      success: result.success,
-      status: result.status,
-      result
     });
   });
 
@@ -1495,7 +1448,16 @@ export function registerCheckoutRoutes(server, ctx) {
     }
 
     const sourceSession = (conflictingSessionId ? ctx.sessionRepo.findById(conflictingSessionId) : null) || targetSession;
-    const customerId = body?.customerId || sourceSession?.customerId || targetSession.customerId || null;
+    // The customer comes from the caller's own session, never from the body. A payment that belongs to a
+    // customer can only be ended and restarted by that customer (otherwise anyone could cancel their payments).
+    const callerToken = readCustomerToken(req);
+    const callerCustomerId = callerToken && ctx.customerSessionRepo ? ctx.customerSessionRepo.findByToken(callerToken)?.customer?.id : null;
+    const ownerId = sourceSession?.customerId || targetSession.customerId || null;
+    if (ownerId && ownerId !== callerCustomerId) {
+      HttpServer.json(res, callerCustomerId ? 403 : 401, { error: 'Please log in with the account that started this payment.' });
+      return;
+    }
+    const customerId = ownerId || callerCustomerId || null;
 
     // 1. Identify ALL sessions on old/other devices that must be cancelled
     const sessionsToTerminate = new Map();

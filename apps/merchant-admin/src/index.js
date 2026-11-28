@@ -2,8 +2,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AdminServer } from './server.js';
 import { getDatabase, runMigrations, ensureDatabaseInitialized } from '@youpi/db';
+import { assertRequiredEnv, resolveBindHost } from '@youpi/common';
 
 export function startAdminServer(port = null, options = {}) {
+  assertRequiredEnv('Merchant Admin', ['JWT_SECRET']);
   const finalPort = port || Number(process.env.MERCHANT_ADMIN_PORT || 6001);
   const db = options.db || getDatabase();
   ensureDatabaseInitialized(db);
@@ -13,7 +15,7 @@ export function startAdminServer(port = null, options = {}) {
   const rawServer = adminServer.createServer();
 
   return new Promise(resolve => {
-    const instance = rawServer.listen(finalPort, () => {
+    const instance = rawServer.listen(finalPort, resolveBindHost(), () => {
       console.log(`[Merchant Admin] Server listening on port ${finalPort}`);
       resolve({
         port: finalPort,

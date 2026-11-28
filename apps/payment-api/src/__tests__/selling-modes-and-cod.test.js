@@ -2,7 +2,7 @@ import { test, describe, before, after } from 'node:test';
 import { signAdminSession } from '@youpi/common';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { Database } from '@youpi/db';
+import { Database, CustomerRepository, CustomerSessionRepository } from '@youpi/db';
 import { startServer as startPaymentApi } from '../index.js';
 import { PaymentStatus, PaymentMethod, SellingMode } from '@youpi/common';
 
@@ -10,6 +10,7 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
   let apiInstance;
   let baseUrl;
   let testDb;
+  const loginToken = customerId => new CustomerSessionRepository(testDb, new CustomerRepository(testDb)).create({ customerId }).token;
 
   before(async () => {
     testDb = new Database({ inMemory: true });
@@ -157,6 +158,7 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
     // Session A is created and holds the active UPI slot
     const payARes = await request('/api/v1/payments', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${loginToken('00000000-0000-0000-0000-000000000099')}` },
       body: {
         orderId: 'ORDER-COD-A',
         amount: '899.00',
@@ -184,6 +186,7 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
 
     // Customer A switches to COD and confirms Cash on Delivery order
     const confirmCodRes = await request(`/api/v1/checkout/${paymentIdA}/confirm-cod`, {
+      headers: { Authorization: `Bearer ${loginToken('00000000-0000-0000-0000-000000000099')}` },
       method: 'POST'
     });
 
@@ -199,7 +202,11 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
     assert.equal(checkBRes.body.queuePosition, 0);
 
     // Developer API endpoint: GET /api/v1/orders/:orderId/cod
-    const devOrderRes = await request('/api/v1/orders/ORDER-COD-A/cod');
+    const anonymousOrderRes = await request('/api/v1/orders/ORDER-COD-A/cod');
+    assert.equal(anonymousOrderRes.status, 401, 'guessable order numbers must not reveal payments');
+    const devOrderRes = await request('/api/v1/orders/ORDER-COD-A/cod', {
+      headers: { Authorization: `Bearer ${signAdminSession('test')}` }
+    });
     assert.equal(devOrderRes.status, 200);
     assert.equal(devOrderRes.body.orderId, 'ORDER-COD-A');
     assert.equal(devOrderRes.body.paymentId, paymentIdA);
@@ -207,11 +214,12 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
     assert.equal(devOrderRes.body.status, 'SUCCESS');
     assert.equal(devOrderRes.body.isCod, true);
     assert.equal(devOrderRes.body.amount, '899.00');
+    // The merchant back office (admin session) gets the delivery contact.
     assert.equal(devOrderRes.body.customer.name, 'Rahul Sharma');
     assert.equal(devOrderRes.body.customer.mobileNumber, '9876543210');
 
     // Developer API endpoint: GET /api/v1/payments/:id/cod
-    const devPayRes = await request(`/api/v1/payments/${paymentIdA}/cod`);
+    const devPayRes = await request(`/api/v1/payments/${paymentIdA}/cod`, { headers: { Authorization: `Bearer ${signAdminSession('test')}` } });
     assert.equal(devPayRes.status, 200);
     assert.equal(devPayRes.body.paymentId, paymentIdA);
     assert.equal(devPayRes.body.orderId, 'ORDER-COD-A');
