@@ -158,6 +158,8 @@ if (!process.env.BASE_PAYMENT_API_URL && typeof process.loadEnvFile === 'functio
   } catch {}
 }
 
+const STATE_FETCH_TIMEOUT_MS = 2500;
+
 export class CheckoutServer {
   /**
    * @param {{
@@ -172,7 +174,8 @@ export class CheckoutServer {
         const raw = fs.readFileSync(rootEnv, 'utf8');
         for (const line of raw.split(/\r?\n/)) {
           const trimmed = line.trim();
-          if (trimmed.startsWith('BASE_PAYMENT_API_URL=')) {
+          // Explicit environment values (shell, supervisor, tests) take precedence over .env.
+          if (trimmed.startsWith('BASE_PAYMENT_API_URL=') && !process.env.BASE_PAYMENT_API_URL) {
             const val = trimmed.split('=')[1]?.trim();
             if (val) process.env.BASE_PAYMENT_API_URL = val.replace(/^["']|["']$/g, '');
           }
@@ -190,7 +193,10 @@ export class CheckoutServer {
     try {
       const stateUrl = new URL(`/api/v1/checkout/${encodeURIComponent(paymentId)}/state`, this.apiBaseUrl);
       const res = await fetch(stateUrl, {
-        headers: { 'X-Internal-Render': 'true', 'X-Internal-Token': getInternalServiceToken() }
+        headers: { 'X-Internal-Render': 'true', 'X-Internal-Token': getInternalServiceToken() },
+        // Server-side render must not hang on an unreachable API: fall back to the
+        // client-side state poll instead of stalling the customer for the OS connect timeout.
+        signal: AbortSignal.timeout(STATE_FETCH_TIMEOUT_MS)
       });
       if (!res.ok) return null;
       return await res.json();
@@ -200,6 +206,16 @@ export class CheckoutServer {
   }
 
   loadTemplateWithPartials() {
+    // In production the views never change at runtime, so read them from disk once.
+    // Development keeps re-reading so template edits show up without a restart.
+    const cacheable = process.env.NODE_ENV === 'production';
+    if (cacheable && this._compiledTemplate) return this._compiledTemplate;
+    const content = this.readTemplateWithPartials();
+    if (cacheable && content) this._compiledTemplate = content;
+    return content;
+  }
+
+  readTemplateWithPartials() {
     try {
       let content = fs.readFileSync(this.htmlTemplatePath, 'utf8');
       const partialsDir = path.resolve(__dirname, 'views', 'partials');
