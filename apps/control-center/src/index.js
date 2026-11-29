@@ -14,7 +14,18 @@ export function startControlCenter(port = null, options = {}) {
   // network interface is unnecessary.
   const bindHost = process.env.YOUPI_BIND_HOST || '127.0.0.1';
 
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
+    // Without this listener a busy port surfaced as an unhandled 'error' event crash.
+    rawServer.once('error', err => {
+      if (/** @type {NodeJS.ErrnoException} */ (err).code === 'EADDRINUSE') {
+        reject(new Error(
+          `Control Center port ${finalPort} is already in use by another process. ` +
+          `Stop that process or set CONTROL_CENTER_PORT to a free port in .env.`
+        ));
+        return;
+      }
+      reject(err);
+    });
     const instance = rawServer.listen(finalPort, bindHost, () => {
       console.log(`[Control Center] Supervisor listening on http://localhost:${finalPort}`);
       resolve({

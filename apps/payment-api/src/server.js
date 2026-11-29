@@ -162,7 +162,7 @@ export class HttpServer {
       'Content-Type': 'application/json',
       ...(res.corsOrigin ? { 'Access-Control-Allow-Origin': res.corsOrigin, 'Vary': 'Origin' } : {}),
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Device-Id, X-Device-Token, X-Device-Signature, X-Device-Payload, X-Customer-Token, X-Timestamp, X-Signature',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Merchant-Id, X-Merchant-Key, X-Client-Checkout, X-Fekopi-Client, X-Device-Id, X-Device-Token, X-Device-Signature, X-Device-Payload, X-Customer-Token, X-Timestamp, X-Signature',
       ...BASE_SECURITY_HEADERS
     });
     res.end(jsonStr);
@@ -207,22 +207,29 @@ export class HttpServer {
     return http.createServer(async (req, res) => {
       const origin = req.headers.origin;
       const origins = configuredOrigins();
-      if (origin && !origins.has(origin)) {
+      const rawPath = (req.url || '').split('?')[0];
+      const isPublicCheckoutApi = rawPath.startsWith('/api/v1/checkout/') ||
+        rawPath.startsWith('/api/v1/customer/') ||
+        rawPath === '/api/v1/payments';
+
+      if (origin && !origins.has(origin) && !isPublicCheckoutApi) {
         HttpServer.json(res, 403, { error: 'Origin is not allowed.' });
         return;
       }
-      if (origin) res.corsOrigin = origin;
+      if (origin) res.corsOrigin = isPublicCheckoutApi ? (origin === 'null' ? '*' : origin) : origin;
+
       // Handle CORS preflight
       if (req.method === 'OPTIONS') {
-        if (!origin || !res.corsOrigin) {
+        const allowOrigin = res.corsOrigin || (isPublicCheckoutApi ? '*' : null);
+        if (!allowOrigin) {
           HttpServer.json(res, 403, { error: 'Origin is not allowed.' });
           return;
         }
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': res.corsOrigin,
+          'Access-Control-Allow-Origin': allowOrigin,
           'Vary': 'Origin',
           'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Device-Id, X-Device-Token, X-Device-Signature, X-Device-Payload, X-Customer-Token, X-Timestamp, X-Signature',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key, X-Merchant-Id, X-Merchant-Key, X-Client-Checkout, X-Fekopi-Client, X-Device-Id, X-Device-Token, X-Device-Signature, X-Device-Payload, X-Customer-Token, X-Timestamp, X-Signature',
           ...BASE_SECURITY_HEADERS
         });
         res.end();

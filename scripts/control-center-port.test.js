@@ -44,6 +44,7 @@ function runLauncher(t, script, { port, dotenvPort } = {}) {
     export class ControlCenterServer {
       createServer() {
         return {
+          once() { return this; },
           listen(port, host, ready) {
             console.log('LISTEN_ARGUMENTS ' + JSON.stringify({ port, host }));
             queueMicrotask(ready);

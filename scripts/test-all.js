@@ -81,6 +81,10 @@ for (let i = 0; i < testFiles.length; i++) {
       ...process.env,
       YOUPI_MODE: 'localhost',
       NODE_ENV: 'test',
+      // Keep suites hermetic: servers fall back to a developer's .env when this is
+      // unset, which made tests depend on (and stall on) whatever host it points at.
+      // Pin the same default a clean checkout / CI uses.
+      BASE_PAYMENT_API_URL: 'http://localhost:6100',
       SKIP_FLAKY_TEST_4_1: process.env.SKIP_FLAKY_TEST_4_1 || '',
       YOUPI_ALLOW_PRIVATE_WEBHOOKS: 'true'
     },

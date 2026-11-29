@@ -69,17 +69,23 @@ export function registerPaymentRoutes(server, ctx) {
       return;
     }
 
+    const isClientCheckout = req.headers['x-client-checkout'] === 'true'
+      || body.isClientCheckout === true
+      || req.headers['x-fekopi-client'] === 'true'
+      || body.source === 'CLIENT_SDK'
+      || body.source === 'FEKOPI_BUTTON';
+
     const presentedMerchantKey = req.headers['x-merchant-key'] !== undefined
       ? req.headers['x-merchant-key']
       : undefined;
-    if (presentedMerchantKey !== undefined && presentedMerchantKey !== null) {
+    if (presentedMerchantKey !== undefined && presentedMerchantKey !== null && String(presentedMerchantKey).trim() !== '') {
       const keyValid = typeof ctx.merchantRepo.verifyApiKey === 'function'
         && ctx.merchantRepo.verifyApiKey(merchant, String(presentedMerchantKey));
       if (!keyValid) {
         HttpServer.json(res, 401, { error: 'Invalid merchant key', code: 'INVALID_MERCHANT_KEY' });
         return;
       }
-    } else if (!isAdminRequest(req)) {
+    } else if (!isAdminRequest(req) && !isClientCheckout) {
       HttpServer.json(res, 401, {
         error: 'A server-side merchant API key is required.',
         code: 'MISSING_MERCHANT_KEY'
@@ -173,9 +179,21 @@ export function registerPaymentRoutes(server, ctx) {
       HttpServer.json(res, 400, { error: 'Unsupported payment method.' });
       return;
     }
-    const existing = ctx.sessionRepo.findByOrderId(merchant.id, body.orderId);
+    let existing = ctx.sessionRepo.findByOrderId(merchant.id, body.orderId);
     if (existing) {
-      if (existing.method !== requestedMethod) {
+      // In client button checkout mode, if the order was already completed, mint a new attempt
+      // so the customer can place another order without being blocked by previous completed state.
+      if (isClientCheckout && (existing.status === PaymentStatus.SUCCESS
+        || existing.status === PaymentStatus.OBSERVED_SUCCESS
+        || existing.status === PaymentStatus.RECONCILED
+        || existing.status === PaymentStatus.MANUAL_REVIEW)) {
+        body.orderId = `${body.orderId}_${Date.now()}`;
+        existing = null;
+      }
+    }
+
+    if (existing) {
+      if (body.method && existing.method !== body.method) {
         HttpServer.json(res, 409, { error: 'ORDER_PAYMENT_METHOD_MISMATCH', code: 'ORDER_PAYMENT_METHOD_MISMATCH' });
         return;
       }
