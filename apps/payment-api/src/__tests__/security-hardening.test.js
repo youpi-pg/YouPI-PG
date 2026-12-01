@@ -133,6 +133,36 @@ describe('Security hardening (audit log, rate limit, checkout ownership, input l
     });
   });
 
+  describe('payment creation input limits', () => {
+    let merchantKey;
+    const create = body => call('/api/v1/payments', {
+      method: 'POST',
+      headers: { 'X-Merchant-Id': MERCHANT_ID, 'X-Merchant-Key': merchantKey },
+      body
+    });
+    before(() => { merchantKey = ctx.merchantRepo.rotateApiKey(MERCHANT_ID).merchantKey; });
+
+    test('rejects order ids outside the allowed pattern', async () => {
+      assert.equal((await create({ orderId: '<img src=x onerror=alert(1)>', amount: '1.00' })).status, 400);
+      assert.equal((await create({ orderId: 'A'.repeat(65), amount: '1.00' })).status, 400);
+      assert.equal((await create({ orderId: { $gt: '' }, amount: '1.00' })).status, 400);
+    });
+
+    test('rejects oversized metadata', async () => {
+      assert.equal((await create({ orderId: 'META-BIG-1', amount: '1.00', metadata: { blob: 'x'.repeat(9 * 1024) } })).status, 400);
+    });
+
+    test('rejects amounts above the maximum', async () => {
+      assert.equal((await create({ orderId: 'AMT-BIG-1', amount: '99999999999999999999.99' })).status, 400);
+      assert.equal((await create({ orderId: 'AMT-BIG-2', amount: '500000.01' })).status, 400);
+    });
+
+    test('a normal payment is still accepted', async () => {
+      const res = await create({ orderId: 'shop_order-2026/11#42', amount: '500000.00', metadata: { cart: 'ok' } });
+      assert.equal(res.status, 201);
+    });
+  });
+
   describe('rate limit', () => {
     const junk = extra => call('/api/v1/payments', {
       method: 'POST',

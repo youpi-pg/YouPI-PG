@@ -4,6 +4,18 @@ import { isTerminalStatus, toPublicOutcome, settlementStateFor, verifyRegistered
 import { isAdminRequest, isPaymentOwner } from '../auth-guard.js';
 import { checkUpiServerHealth, observerHealthEnforced, upiObserversAcceptingPayments } from './checkout.routes.js';
 
+/** Order ids are shown in the admin UI, webhooks and statements: plain characters only. */
+const ORDER_ID_PATTERN = /^[A-Za-z0-9._:/#-]{1,64}$/;
+const MAX_METADATA_BYTES = 8 * 1024;
+const DEFAULT_MAX_PAYMENT_RUPEES = 500000;
+
+/** Largest accepted payment in paise; MAX_PAYMENT_AMOUNT (rupees) overrides the default. */
+function maxPaymentPaise() {
+  const configured = Number(process.env.MAX_PAYMENT_AMOUNT);
+  const rupees = Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_MAX_PAYMENT_RUPEES;
+  return BigInt(Math.round(rupees * 100));
+}
+
 /**
  * Registers merchant-facing payment routes.
  * @param {HttpServer} server
@@ -91,12 +103,24 @@ export function registerPaymentRoutes(server, ctx) {
       HttpServer.json(res, 400, { error: 'Missing required fields: orderId and amount.' });
       return;
     }
+    if (typeof body.orderId !== 'string' || !ORDER_ID_PATTERN.test(body.orderId)) {
+      HttpServer.json(res, 400, { error: 'orderId must be 1-64 characters: letters, digits and . _ : / # -', code: 'INVALID_ORDER_ID' });
+      return;
+    }
+    if (body.metadata !== undefined && Buffer.byteLength(JSON.stringify(body.metadata) || '') > MAX_METADATA_BYTES) {
+      HttpServer.json(res, 400, { error: `metadata must be at most ${MAX_METADATA_BYTES} bytes of JSON.`, code: 'METADATA_TOO_LARGE' });
+      return;
+    }
 
     let amountPaise;
     try {
       amountPaise = toPaise(body.amount);
     } catch (err) {
       HttpServer.json(res, 400, { error: err.message });
+      return;
+    }
+    if (amountPaise > maxPaymentPaise()) {
+      HttpServer.json(res, 400, { error: `amount exceeds the maximum of ₹${toRupeesString(maxPaymentPaise())}.`, code: 'AMOUNT_TOO_LARGE' });
       return;
     }
     const requestedCurrency = (body.currency || 'INR').toUpperCase();
