@@ -3,6 +3,16 @@ import { PaymentSessionRepository } from '@youpi/db';
 import { generateHmac, toRupeesString, validateOutboundWebhookUrl } from '@youpi/common';
 import { toPublicOutcome, isDispatchableOutcome, settlementStateFor } from './state-machine.js';
 
+/** Keys the gateway itself adds to session metadata (payee snapshot, device and session links). */
+const INTERNAL_METADATA_KEYS = new Set([
+  'receivingAccountSnapshot',
+  'replacedByDeviceId',
+  'replacedBySessionId',
+  'cancelledReason',
+  'reboundFromSessionId',
+  'reboundAt'
+]);
+
 export class WebhookEngine {
   /**
    * @param {{
@@ -66,7 +76,7 @@ export class WebhookEngine {
       verificationTag: session.verificationTag || session.verification_tag || (session.method === 'COD' ? 'COD_ORDER_PLACED' : 'UNVERIFIED'),
       verificationLevel: session.verificationLevel != null ? Number(session.verificationLevel) : (session.verification_level != null ? Number(session.verification_level) : (session.method === 'COD' ? 1 : 0)),
       completedAt: completedAtRaw ? (typeof completedAtRaw.toISOString === 'function' ? completedAtRaw.toISOString() : String(completedAtRaw)) : new Date().toISOString(),
-      metadata: metadataVal || {},
+      metadata: Object.fromEntries(Object.entries(metadataVal || {}).filter(([key]) => !INTERNAL_METADATA_KEYS.has(key))),
       settlementState: settlementStateFor(publicOutcome)
     };
   }

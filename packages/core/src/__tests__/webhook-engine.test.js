@@ -165,6 +165,19 @@ describe('Webhook Engine Integration Tests', () => {
     }
   });
 
+  test('webhook metadata carries only the merchant\'s own keys', () => {
+    const payload = webhookEngine._buildPayload('SUCCESS', {
+      id: 'pay-meta-1', orderId: 'META-1', amountPaise: 1000n, currency: 'INR', method: 'UPI',
+      metadata: {
+        cart: 'c-42',
+        receivingAccountSnapshot: { upiId: 'payee@bank', payeeName: 'Payee' },
+        replacedByDeviceId: 'dev_x', replacedBySessionId: 'pay-0', cancelledReason: 'x',
+        reboundFromSessionId: 'pay-9', reboundAt: '2026-01-01T00:00:00.000Z'
+      }
+    }, 'dlv-meta-1', Date.now());
+    assert.deepEqual(payload.metadata, { cart: 'c-42' });
+  });
+
   test('records failure and supports retry on merchant HTTP 500 error', async () => {
     const merchant = merchantRepo.create({
       businessName: 'Failing Store',
