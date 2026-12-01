@@ -98,3 +98,18 @@ export function isPaymentOwner(req, session, ctx) {
   }
   return false;
 }
+
+/**
+ * Verified caller identity for the rate limiter: admin, observer, or a merchant whose API key
+ * checks out. Anything else (including a wrong key) is anonymous and limited by address.
+ * @returns {string|null}
+ */
+export function rateLimitPrincipal(req, ctx) {
+  if (isAdminRequest(req)) return 'admin';
+  if (hasBearer(req, getObserverToken())) return 'observer';
+  const merchantId = req.headers['x-merchant-id'];
+  const merchantKey = req.headers['x-merchant-key'];
+  if (typeof merchantId !== 'string' || typeof merchantKey !== 'string' || !merchantKey.trim()) return null;
+  const merchant = ctx.merchantRepo.findById(merchantId.trim()) || ctx.merchantRepo.findBySlug?.(merchantId.trim());
+  return merchant && ctx.merchantRepo.verifyApiKey(merchant, merchantKey) ? `merchant:${merchant.id}` : null;
+}

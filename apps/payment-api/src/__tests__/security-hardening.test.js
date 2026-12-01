@@ -72,4 +72,34 @@ describe('Security hardening (audit log, rate limit, checkout ownership, input l
       assert.ok(!text.includes('9000000555'));
     });
   });
+
+  describe('rate limit', () => {
+    const junk = extra => call('/api/v1/payments', {
+      method: 'POST',
+      headers: { 'X-Merchant-Id': MERCHANT_ID, 'X-Merchant-Key': 'mk_live_wrong', ...extra },
+      body: {}
+    });
+
+    test('anonymous junk cannot use up an authenticated merchant\'s budget', async () => {
+      let limited = false;
+      for (let i = 0; i < 25 && !limited; i++) limited = (await junk()).status === 429;
+      assert.ok(limited, 'anonymous callers are still limited');
+
+      const merchantKey = ctx.merchantRepo.rotateApiKey(MERCHANT_ID).merchantKey;
+      const legit = await call('/api/v1/payments', {
+        method: 'POST',
+        headers: { 'X-Merchant-Id': MERCHANT_ID, 'X-Merchant-Key': merchantKey },
+        body: { orderId: 'RL-LEGIT-1', amount: '10.00' }
+      });
+      assert.equal(legit.status, 201);
+    });
+
+    test('behind a local proxy or tunnel, each real client gets its own bucket', async () => {
+      let limited = false;
+      for (let i = 0; i < 25 && !limited; i++) limited = (await junk({ 'CF-Connecting-IP': '203.0.113.5' })).status === 429;
+      assert.ok(limited);
+      assert.notEqual((await junk({ 'CF-Connecting-IP': '203.0.113.6' })).status, 429);
+      assert.notEqual((await junk({ 'X-Forwarded-For': '198.51.100.1, 203.0.113.7' })).status, 429);
+    });
+  });
 });

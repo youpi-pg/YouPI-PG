@@ -40,7 +40,7 @@ import {
   PaymentVerificationPipeline
 } from '@youpi/core';
 import { HttpServer } from './server.js';
-import { authGuard } from './auth-guard.js';
+import { authGuard, rateLimitPrincipal } from './auth-guard.js';
 import { registerPaymentRoutes } from './routes/payments.routes.js';
 import { registerCheckoutRoutes } from './routes/checkout.routes.js';
 import { registerPollerRoutes } from './routes/pollers.routes.js';
@@ -135,6 +135,7 @@ export function createPaymentApp(customDb = null, options = {}) {
 
   const server = new HttpServer();
   server.use(authGuard);
+  server.rateLimitPrincipal = req => rateLimitPrincipal(req, { merchantRepo });
   let checkoutBaseUrl = process.env.CHECKOUT_PUBLIC_URL
     || process.env.PUBLIC_APP_URL
     || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null)
