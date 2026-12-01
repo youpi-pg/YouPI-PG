@@ -162,6 +162,31 @@ describe('Checkout Portal XSS / Redirect Hardening', () => {
     });
   });
 
+  describe('QR stand ?color= parameter', () => {
+    for (const value of BREAKOUT_VALUES) {
+      test(`/stand/print and /stand/qr.svg never reflect a hostile colour: ${value}`, async () => {
+        const q = `?vpa=shop@ybl&color=${encodeURIComponent(value)}`;
+        for (const route of ['/stand/print', '/stand/qr.svg']) {
+          const res = await get(route + q);
+          assert.equal(res.status, 200, route);
+          assert.ok(!res.text.includes(value), `${route} reflected ${value}`);
+        }
+      });
+    }
+
+    test('a valid hex colour is still used', async () => {
+      const res = await get('/stand/qr.svg?vpa=shop@ybl&color=%23ff0066');
+      assert.ok(res.text.includes('#ff0066'));
+    });
+
+    test('/stand/print sends the security headers and no wildcard CORS', async () => {
+      const res = await get('/stand/print?vpa=shop@ybl');
+      assert.equal(res.headers['x-content-type-options'], 'nosniff');
+      assert.ok(res.headers['content-security-policy']);
+      assert.notEqual(res.headers['access-control-allow-origin'], '*');
+    });
+  });
+
   describe('CheckoutServer.renderHtml with hostile payment state', () => {
     const server = new CheckoutServer({ apiBaseUrl: 'http://localhost:6100' });
 

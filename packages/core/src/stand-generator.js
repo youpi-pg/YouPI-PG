@@ -16,6 +16,20 @@ function escapeXml(str) {
     .replace(/'/g, '&apos;');
 }
 
+const DEFAULT_STAND_COLOR = '#5f259f'; // PhonePe Royal Purple signature
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+/**
+ * The stand colour comes from a query string and lands in SVG attributes and CSS,
+ * so anything other than a plain hex colour falls back to the default.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function safeColor(value) {
+  const color = String(value || '').trim();
+  return HEX_COLOR.test(color) ? color : DEFAULT_STAND_COLOR;
+}
+
 /**
  * Formats a 10-digit Indian mobile number with readable spacing (+91 XXXXX XXXXX).
  * @param {string} mobile
@@ -94,7 +108,7 @@ export function generateStandSvg(options) {
   const payeeVpa = options.payeeVpa.trim();
   const phonePeMobile = formatIndianMobile(options.phonePeMobile || '');
   const payeeName = (options.payeeName || businessName).trim();
-  const primaryColor = options.primaryColor || '#5f259f'; // PhonePe Royal Purple signature
+  const primaryColor = safeColor(options.primaryColor);
   const accentColor = options.accentColor || '#00baf2'; // Paytm Cyan / UPI Vibrant Blue
   const format = options.format || 'table-tent';
   const tagline = (options.tagline || 'Scan & Pay with Any UPI App').trim();
@@ -481,7 +495,7 @@ export function generateStandSvg(options) {
 export function generateStandHtml(options) {
   const svgMarkup = generateStandSvg(options);
   const businessName = escapeXml(options.businessName || 'Merchant Payment Stand');
-  const primaryColor = options.primaryColor || '#5f259f';
+  const primaryColor = safeColor(options.primaryColor);
 
   return `<!DOCTYPE html>
 <html lang="en">
