@@ -75,6 +75,13 @@ export class Database {
         fs.mkdirSync(dir, { recursive: true });
       }
       this.db = new DatabaseSync(dbPath);
+      // The file holds customer contact details and encrypted secrets: owner-only, whatever the umask.
+      // SQLite gives the -wal/-shm files the same mode as the database file.
+      try {
+        fs.chmodSync(dbPath, 0o600);
+      } catch (err) {
+        console.warn(`[Database] Could not restrict permissions on ${dbPath}: ${err.code || err.message}`);
+      }
     }
 
     // Enable foreign keys, busy timeout, and WAL mode for maximum concurrency and integrity

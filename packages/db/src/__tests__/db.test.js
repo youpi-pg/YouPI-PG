@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -411,5 +411,15 @@ describe('Database transaction recovery after writer contention', () => {
       throw new Error('outer failure');
     }), /outer failure/);
     assert.deepEqual(other.query('SELECT value FROM entries ORDER BY rowid').map(row => row.value), ['outer', 'nested']);
+  });
+  test('a new SQLite file is readable by its owner only', { skip: process.platform === 'win32' }, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ypg-mode-'));
+    try {
+      const fileDb = new Database({ dbPath: join(dir, 'mode.sqlite'), autoMigrate: false });
+      fileDb.close();
+      assert.equal(statSync(join(dir, 'mode.sqlite')).mode & 0o077, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
