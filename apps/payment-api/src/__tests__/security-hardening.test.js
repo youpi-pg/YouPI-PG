@@ -95,6 +95,7 @@ describe('Security hardening (audit log, rate limit, checkout ownership, input l
       const { paymentId } = await created.json();
       const bind = await call(`/api/v1/checkout/${paymentId}/bind-customer`, { method: 'POST', headers: { Authorization: `Bearer ${tokenB}` }, body: {} });
       assert.equal(bind.status, 200);
+      assert.ok(!auditText().includes('9000000622'), 'bind-customer audit must not copy contact details');
       const status = () => ctx.sessionRepo.findById(paymentId).status;
 
       const byA = await call(`/api/v1/checkout/${paymentId}/cancel`, { method: 'POST', headers: { Authorization: `Bearer ${tokenA}` }, body: {} });

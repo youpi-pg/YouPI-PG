@@ -917,7 +917,7 @@ export function registerCheckoutRoutes(server, ctx) {
         action: 'CUSTOMER_AUTHENTICATED_AND_BOUND',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { email: customer.email, mobileNumber: customer.mobileNumber, sessionStatus: queueResult.status, hasActiveSessionConflict }
+        details: { customerId: customer.id, sessionStatus: queueResult.status, hasActiveSessionConflict }
       });
     }
 
