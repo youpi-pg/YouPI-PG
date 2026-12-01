@@ -93,6 +93,21 @@ function resolveSellingModeAndMethods(body, currentBranding = {}) {
  *   queueEngine: import('@youpi/core').QueueEngine
  * }} ctx
  */
+/**
+ * Names of the settings a save changed, for the audit log. Values are left out on purpose:
+ * branding holds the Gmail OAuth secrets, the tunnel token and the merchant API key.
+ * @param {{ branding?: Record<string, unknown> }} merchant settings before the save
+ * @param {Record<string, unknown> & { branding?: Record<string, unknown> }} updates
+ * @returns {string[]}
+ */
+function changedSettingNames(merchant, updates) {
+  const before = merchant.branding || {};
+  const brandingChanges = Object.entries(updates.branding || {})
+    .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key]))
+    .map(([key]) => `branding.${key}`);
+  return [...Object.keys(updates).filter(key => key !== 'branding'), ...brandingChanges];
+}
+
 export function registerAdminRoutes(server, ctx) {
   const resolveMerchant = (req, explicitId = null) => {
     const targetId = explicitId || (req ? (req.query?.merchantId || req.headers?.['x-merchant-id']) : null);
@@ -865,7 +880,7 @@ export function registerAdminRoutes(server, ctx) {
       entityId: merchant.id,
       action: 'ALL_SETTINGS_UPDATED_ATOMIC',
       actorType: AuditActorType.ADMIN,
-      details: { businessName: updated.businessName, upiId: account?.upiId, branding: updated.branding }
+      details: { changedFields: changedSettingNames(merchant, updates) }
     });
 
     HttpServer.json(res, 200, {
@@ -1212,7 +1227,7 @@ export function registerAdminRoutes(server, ctx) {
       entityId: merchant.id,
       action: 'MERCHANT_SETTINGS_UPDATED',
       actorType: AuditActorType.ADMIN,
-      details: updates
+      details: { changedFields: changedSettingNames(merchant, updates) }
     });
 
     HttpServer.json(res, 200, {

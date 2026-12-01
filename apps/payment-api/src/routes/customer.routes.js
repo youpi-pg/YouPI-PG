@@ -362,7 +362,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_WHATSAPP_OTP_LOGGED_IN',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { mobileNumber: customer.mobileNumber, email: customer.email }
+        details: {}
       });
     }
 
@@ -460,7 +460,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_REGISTERED',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { email: customer.email, mobileNumber: customer.mobileNumber }
+        details: {}
       });
     }
 
@@ -527,7 +527,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_LOGGED_IN',
         actorType: 'CUSTOMER',
         actorId: verified.id,
-        details: { identifier }
+        details: {}
       });
     }
 

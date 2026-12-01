@@ -44,6 +44,7 @@ const testFiles = [
   'apps/payment-api/src/__tests__/phase1-observed-success.test.js',
   'apps/payment-api/src/__tests__/statement-import.test.js',
   'apps/payment-api/src/__tests__/auth-guard.test.js',
+  'apps/payment-api/src/__tests__/security-hardening.test.js',
   'apps/payment-api/src/__tests__/counter-payments.test.js',
   'apps/payment-api/src/__tests__/selling-modes-and-cod.test.js',
   'apps/payment-api/src/__tests__/developer-payment-simulator.test.js',
