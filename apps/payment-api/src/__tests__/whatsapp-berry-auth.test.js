@@ -120,7 +120,9 @@ test('WhatsApp Berry Protocol OTP Customer Auth & Merchant Configuration Suite',
     const data = await res.json();
     assert.equal(data.success, true);
     assert.equal(data.exists, true);
-    assert.equal(data.customer.name, 'Rohan Sharma');
+    // Anyone can ask about any number, so the name is masked like the email.
+    assert.equal(data.customer.name, 'R***');
+    assert.equal(data.customer.id, undefined);
   });
 
   let loginOtp = null;

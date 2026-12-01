@@ -12,6 +12,12 @@ const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
  * @param {string} email
  * @returns {string | null}
  */
+/** First letter only, for answers given to anyone who types a mobile number. */
+function maskName(name) {
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  return trimmed ? `${trimmed[0]}***` : null;
+}
+
 function maskEmail(email) {
   if (!email || typeof email !== 'string') return null;
   const atIndex = email.indexOf('@');
@@ -185,8 +191,7 @@ export function registerCustomerRoutes(server, ctx) {
       exists: Boolean(existingUser),
       mobileNumber: cleanMobile,
       customer: existingUser ? {
-        id: existingUser.id,
-        name: existingUser.name,
+        name: maskName(existingUser.name),
         email: maskEmail(existingUser.email),
         mobileNumber: cleanMobile
       } : null
