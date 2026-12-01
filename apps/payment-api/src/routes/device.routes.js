@@ -1,4 +1,5 @@
 import { HttpServer } from '../server.js';
+import { isAdminRequest } from '../auth-guard.js';
 import {
   generateFingerprintHash,
   normalizeDeviceSignals,
@@ -257,8 +258,16 @@ export function registerDeviceRoutes(server, ctx) {
   });
 
   // 3. GET /api/v1/devices/:id
+  // Device and customer ids link a browser to a person, so lookups are for that customer or the admin.
+  const canReadCustomerDevices = (req, customerId) =>
+    isAdminRequest(req) || (Boolean(customerId) && resolveAuthenticatedCustomerId(req, null, ctx) === customerId);
+
   server.get('/api/v1/devices/:id', async (req, res, params) => {
     const device = ctx.deviceRepo.findById(params.id);
+    if (!canReadCustomerDevices(req, device?.customerId)) {
+      HttpServer.json(res, 401, { error: 'Unauthorized', code: 'AUTH_REQUIRED' });
+      return;
+    }
     if (!device) {
       HttpServer.json(res, 404, { error: 'Device not found' });
       return;
@@ -279,6 +288,10 @@ export function registerDeviceRoutes(server, ctx) {
 
   // 4. GET /api/v1/devices/customer/:customerId
   server.get('/api/v1/devices/customer/:customerId', async (req, res, params) => {
+    if (!canReadCustomerDevices(req, params.customerId)) {
+      HttpServer.json(res, 401, { error: 'Unauthorized', code: 'AUTH_REQUIRED' });
+      return;
+    }
     const devices = ctx.deviceRepo.findByCustomerId(params.customerId);
     HttpServer.json(res, 200, {
       customerId: params.customerId,

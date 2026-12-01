@@ -163,6 +163,40 @@ describe('Security hardening (audit log, rate limit, checkout ownership, input l
     });
   });
 
+  describe('lookups that map ids to people or payments', () => {
+    test('device lookups need the device owner\'s customer token or the admin token', async () => {
+      const reg = await call('/api/v1/customer/register', {
+        method: 'POST',
+        body: { name: 'Device Owner', email: 'device.owner@example.com', mobileNumber: '9000000811', password: 'Str0ng!Passw0rd' }
+      });
+      const { token, customer } = await reg.json();
+      const other = await (await call('/api/v1/customer/register', {
+        method: 'POST',
+        body: { name: 'Other', email: 'other.person@example.com', mobileNumber: '9000000822', password: 'Str0ng!Passw0rd' }
+      })).json();
+      const device = await (await call('/api/v1/devices/register', { method: 'POST', body: { publicKey: 'pk-lookup-test-0001', signals: { userAgent: 'test' } } })).json();
+      ctx.deviceRepo.associateCustomer(device.deviceId, customer.id);
+
+      for (const path of [`/api/v1/devices/${device.deviceId}`, `/api/v1/devices/customer/${customer.id}`]) {
+        assert.equal((await call(path)).status, 401, path);
+        assert.equal((await call(path, { headers: { Authorization: `Bearer ${other.token}` } })).status, 401, path);
+        assert.equal((await call(path, { headers: { Authorization: `Bearer ${token}` } })).status, 200, path);
+        assert.equal((await call(path, { headers: admin })).status, 200, path);
+      }
+    });
+
+    test('order-id COD lookup is for the owning merchant only', async () => {
+      const created = await call('/api/v1/payments', {
+        method: 'POST',
+        headers: { ...admin, 'X-Merchant-Id': MERCHANT_ID },
+        body: { orderId: 'LOOKUP-ORDER-1', amount: '12.00' }
+      });
+      assert.equal(created.status, 201);
+      assert.equal((await call('/api/v1/orders/LOOKUP-ORDER-1/cod')).status, 404);
+      assert.equal((await call('/api/v1/orders/LOOKUP-ORDER-1/cod', { headers: admin })).status, 200);
+    });
+  });
+
   describe('rate limit', () => {
     const junk = extra => call('/api/v1/payments', {
       method: 'POST',

@@ -530,8 +530,10 @@ export function registerPaymentRoutes(server, ctx) {
     }
 
     const session = ctx.sessionRepo.findByOrderId(merchant.id, params.orderId);
-    if (!session) {
-      HttpServer.json(res, 404, { error: `Order not found: ${params.orderId}` });
+    // Order ids are guessable; only the owning merchant learns that the order exists and its payment id
+    // (the payment id is what the checkout actions are keyed on).
+    if (!session || !isPaymentOwner(req, session, ctx)) {
+      HttpServer.json(res, 404, { error: 'Order not found.' });
       return;
     }
 

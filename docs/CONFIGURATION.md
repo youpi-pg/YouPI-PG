@@ -70,6 +70,8 @@ prove which merchant it is. There are three accepted credentials:
 
 Affected routes: `GET /api/v1/payments/:id`, `GET /api/v1/payments/:id/cod`,
 `GET /api/v1/orders/:orderId/cod` and `GET /api/v1/checkout/:id/state`.
+`GET /api/v1/orders/:orderId/cod` answers 404 to callers without one of these credentials,
+because order ids are guessable and the response carries the payment id.
 
 ### On `POST /api/v1/payments`
 

@@ -206,8 +206,10 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
     assert.equal(checkBRes.body.status, PaymentStatus.ACTIVE);
     assert.equal(checkBRes.body.queuePosition, 0);
 
-    // Order ids are guessable, so an anonymous caller must not get the delivery contact or metadata.
-    for (const path of ['/api/v1/orders/ORDER-COD-A/cod', `/api/v1/payments/${paymentIdA}/cod`, `/api/v1/checkout/${paymentIdA}/cod`]) {
+    // Order ids are guessable, so an anonymous order-id lookup learns nothing, not even the payment id.
+    assert.equal((await request('/api/v1/orders/ORDER-COD-A/cod')).status, 404);
+    // Holders of the payment id get the order status but not the delivery contact or metadata.
+    for (const path of [`/api/v1/payments/${paymentIdA}/cod`, `/api/v1/checkout/${paymentIdA}/cod`]) {
       const anonRes = await request(path);
       assert.equal(anonRes.status, 200);
       assert.equal(anonRes.body.method, 'COD');
@@ -376,10 +378,10 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
       body: { customerId: reg.body.customerId, token: customerToken }
     });
 
-    // 1. Anonymous callers learn nothing about the customer.
+    // 1. Anonymous callers learn nothing about the customer (the order-id lookup not even the order).
+    assert.equal((await request('/api/v1/orders/COD-PII-ORDER-1/cod')).status, 404);
     for (const path of [
       `/api/v1/payments/${paymentId}/cod`,
-      `/api/v1/orders/COD-PII-ORDER-1/cod`,
       `/api/v1/checkout/${paymentId}/cod`
     ]) {
       const res = await request(path);
