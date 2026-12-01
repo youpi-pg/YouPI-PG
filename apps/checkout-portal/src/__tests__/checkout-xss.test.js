@@ -179,6 +179,11 @@ describe('Checkout Portal XSS / Redirect Hardening', () => {
       assert.ok(res.text.includes('#ff0066'));
     });
 
+    test('the checkout page sends HSTS', async () => {
+      const res = await get('/checkout/hsts-probe-id');
+      assert.match(res.headers['strict-transport-security'] || '', /max-age=\d+/);
+    });
+
     test('/stand/print sends the security headers and no wildcard CORS', async () => {
       const res = await get('/stand/print?vpa=shop@ybl');
       assert.equal(res.headers['x-content-type-options'], 'nosniff');

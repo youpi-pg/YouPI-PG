@@ -66,6 +66,7 @@ export function checkoutFrameHeaders(env = process.env) {
     ? `'self' ${configured.join(' ')}`
     : (isProductionLike(env) ? "'self'" : '*');
   return {
+    'Strict-Transport-Security': BASE_SECURITY_HEADERS['Strict-Transport-Security'],
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Content-Security-Policy': `default-src 'self' data: blob:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors ${frameAncestors}; base-uri 'none'; form-action 'self'; object-src 'none'`
