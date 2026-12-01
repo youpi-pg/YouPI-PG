@@ -109,6 +109,30 @@ describe('Security hardening (audit log, rate limit, checkout ownership, input l
     });
   });
 
+  describe('password login', () => {
+    test('locks one account after repeated wrong passwords, without touching others', async () => {
+      for (const mobile of ['9000000711', '9000000722']) {
+        const res = await call('/api/v1/customer/register', {
+          method: 'POST',
+          body: { name: 'Login Person', email: `${mobile}@example.com`, mobileNumber: mobile, password: 'Str0ng!Passw0rd' }
+        });
+        assert.equal(res.status, 201);
+      }
+      const login = (identifier, password) => call('/api/v1/customer/login', { method: 'POST', body: { identifier, password } });
+
+      for (let i = 0; i < 10; i++) assert.equal((await login('9000000711', `Wrong${i}!pass`)).status, 401);
+      // Same account under another spelling of the number, with the right password: still locked.
+      assert.equal((await login('+91 90000 00711', 'Str0ng!Passw0rd')).status, 429);
+      assert.equal((await login('9000000722', 'Str0ng!Passw0rd')).status, 200);
+    });
+
+    test('a customer who signed up with OTP only gets 401, not a server error', async () => {
+      ctx.customerRepo.create({ phoneNumber: '9000000733', fullName: 'Otp Only' });
+      const res = await call('/api/v1/customer/login', { method: 'POST', body: { identifier: '9000000733', password: 'Anything123!' } });
+      assert.equal(res.status, 401);
+    });
+  });
+
   describe('rate limit', () => {
     const junk = extra => call('/api/v1/payments', {
       method: 'POST',
