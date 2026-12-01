@@ -110,6 +110,15 @@ describe('Auth guard: admin, observer and force-success endpoints', () => {
     assert.notEqual(lastBeat(), '2020-01-01 00:00:00');
   });
 
+  test('signed device routes refuse oversized bodies before verifying them', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/pollers/android/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Id': 'dev-heartbeat-1' },
+      body: JSON.stringify({ pad: 'x'.repeat(3 * 1024 * 1024) })
+    });
+    assert.equal(res.status, 413);
+  });
+
   test('simulate-observation is admin-only', async () => {
     const res = await call('/api/v1/checkout/any-id/simulate-observation', {
       method: 'POST',

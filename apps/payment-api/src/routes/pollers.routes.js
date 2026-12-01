@@ -12,6 +12,8 @@ const __dirname = path.dirname(__filename);
 
 /** Upper bound on a single bank notification body accepted by the verification pipeline. */
 const MAX_OBSERVATION_TEXT_CHARS = 64 * 1024;
+/** Upper bound on a signed Android request body, read before its signature is checked. */
+const MAX_DEVICE_BODY_CHARS = 2 * 1024 * 1024;
 
 /**
  * Registers observation intake routes for SMS Gateway (Android Native Observer)
@@ -413,11 +415,22 @@ export function registerPollerRoutes(server, ctx) {
    * @returns {Promise<null | { device: any, deviceId: string, body: any, rawBodyText: string }>}
    */
   const readSignedDeviceRequest = async (req, res) => {
+    // Same 2 MB cap as HttpServer.parseBody; the raw text is kept because the signature covers it.
     const rawBodyText = await new Promise(resolve => {
       let data = '';
-      req.on('data', chunk => { data += chunk; });
-      req.on('end', () => resolve(data));
+      let tooLarge = false;
+      req.on('data', chunk => {
+        if (tooLarge) return;
+        data += chunk;
+        if (data.length > MAX_DEVICE_BODY_CHARS) { tooLarge = true; data = ''; }
+      });
+      req.on('end', () => resolve(tooLarge ? null : data));
+      req.on('error', () => resolve(null));
     });
+    if (rawBodyText === null) {
+      HttpServer.json(res, 413, { error: 'Payload Too Large' });
+      return null;
+    }
 
     let body = {};
     try {
