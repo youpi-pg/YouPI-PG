@@ -61,11 +61,9 @@ export function authGuard(req, res, pathname, url) {
     (level === 'observer' && safeEqual(presented, getObserverToken()))
   );
 
-  // If level is observer and an X-Device-Id is presented, pass to route handler for device verification
-  const deviceId = req.headers['x-device-id'];
-  const isDeviceRequest = level === 'observer' && Boolean(deviceId);
-
-  if (isBearerOk || isDeviceRequest) return false;
+  // A device id is not a credential: Android devices authenticate with their HMAC key on the
+  // /pollers/android/* and /observers/* routes, never here.
+  if (isBearerOk) return false;
 
   HttpServer.json(res, 401, { error: 'Unauthorized', code: 'AUTH_REQUIRED' });
   return true;

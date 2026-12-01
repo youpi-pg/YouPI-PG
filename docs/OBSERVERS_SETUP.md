@@ -88,7 +88,7 @@ The engine supports root domains and alert subdomains (e.g. `alerts.hdfcbank.net
 3. Automatically extracts the amount and UTR.
 4. Cryptographically signs the payload with `HMAC-SHA256(signingKey, body + ":" + timestamp)`.
 5. Transmits observation to `POST /api/v1/pollers/android/events`.
-6. Submits heartbeat to `POST /api/v1/pollers/android/heartbeat` every 60s.
+6. Submits a heartbeat to `POST /api/v1/pollers/android/heartbeat` every 60s, HMAC-signed with the device key like observations.
 
 ### Pairing Procedure
 1. Open Merchant Admin (`http://localhost:6001`).

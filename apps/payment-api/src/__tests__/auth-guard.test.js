@@ -1,6 +1,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import { createHmac } from 'node:crypto';
 import { Database } from '@youpi/db';
 import { startServer as startPaymentApi } from '../index.js';
 import { PaymentMethod } from '@youpi/common';
@@ -64,6 +65,49 @@ describe('Auth guard: admin, observer and force-success endpoints', () => {
     assert.equal((await call('/api/v1/pollers/events', { method: 'POST', token: 'wrong', body: payload })).status, 401);
     const withObserver = await call('/api/v1/pollers/events', { method: 'POST', token: TEST_OBSERVER_TOKEN, body: payload });
     assert.notEqual(withObserver.status, 401);
+  });
+
+  test('a paired device id alone is not an observer credential on pollers/events', async () => {
+    const deviceId = 'dev-observer-auth-1';
+    db.execute(
+      `INSERT INTO android_devices (id, merchant_id, device_name, device_model, signing_key_hash, is_active, last_heartbeat_at, created_at)
+       VALUES (?, '00000000-0000-0000-0000-000000000001', 'Phone', 'Model', ?, 1, datetime('now'), datetime('now'))`,
+      [deviceId, 'k'.repeat(64)]
+    );
+    const res = await fetch(`${baseUrl}/api/v1/pollers/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Id': deviceId },
+      body: JSON.stringify({ source: 'SMS', amount: '10.00', rawText: 'Rs 10.00 credited UPI Ref 612345678901', sender: 'HDFCBK' })
+    });
+    assert.equal(res.status, 401);
+  });
+
+  test('Android heartbeat must be signed with the device key', async () => {
+    const deviceId = 'dev-heartbeat-1';
+    const signingKey = 'a'.repeat(64);
+    db.execute(
+      `INSERT INTO android_devices (id, merchant_id, device_name, device_model, signing_key_hash, is_active, last_heartbeat_at, created_at)
+       VALUES (?, '00000000-0000-0000-0000-000000000001', 'Phone', 'Model', ?, 1, '2020-01-01 00:00:00', datetime('now'))`,
+      [deviceId, signingKey]
+    );
+    const lastBeat = () => db.queryOne('SELECT last_heartbeat_at FROM android_devices WHERE id = ?', [deviceId]).last_heartbeat_at;
+    const body = JSON.stringify({ deviceId, timestamp: Date.now() });
+
+    const unsigned = await fetch(`${baseUrl}/api/v1/pollers/android/heartbeat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Id': deviceId }, body
+    });
+    assert.equal(unsigned.status, 401);
+    assert.equal(lastBeat(), '2020-01-01 00:00:00');
+
+    const ts = String(Date.now());
+    const signature = createHmac('sha256', signingKey).update(`${body}:${ts}`).digest('hex');
+    const signed = await fetch(`${baseUrl}/api/v1/pollers/android/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Id': deviceId, 'X-Timestamp': ts, 'X-Signature': signature },
+      body
+    });
+    assert.equal(signed.status, 200);
+    assert.notEqual(lastBeat(), '2020-01-01 00:00:00');
   });
 
   test('simulate-observation is admin-only', async () => {

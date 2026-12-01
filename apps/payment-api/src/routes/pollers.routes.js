@@ -407,8 +407,12 @@ export function registerPollerRoutes(server, ctx) {
   server.post('/api/v1/pollers/android/pair', handleAndroidPair);
   server.post('/api/v1/observers/sms/pair', handleAndroidPair);
 
-  // --- ANDROID SMS GATEWAY OBSERVATION INGESTION ---
-  const handleAndroidSmsEvents = async (req, res, { requirePackage = false } = {}) => {
+  /**
+   * Reads a request signed by a paired Android device (X-Device-Id, X-Timestamp, X-Signature over
+   * `${rawBody}:${timestamp}`). Responds with the error and returns null when it is not valid.
+   * @returns {Promise<null | { device: any, deviceId: string, body: any, rawBodyText: string }>}
+   */
+  const readSignedDeviceRequest = async (req, res) => {
     const rawBodyText = await new Promise(resolve => {
       let data = '';
       req.on('data', chunk => { data += chunk; });
@@ -420,20 +424,20 @@ export function registerPollerRoutes(server, ctx) {
       body = JSON.parse(rawBodyText);
     } catch {
       HttpServer.json(res, 400, { error: 'Invalid JSON payload.' });
-      return;
+      return null;
     }
 
     const deviceId = req.headers['x-device-id'] || body.deviceId;
     if (!deviceId) {
       HttpServer.json(res, 400, { error: 'Missing required X-Device-Id header or deviceId.' });
-      return;
+      return null;
     }
 
     // Verify registered device
     const device = ctx.db.queryOne('SELECT * FROM android_devices WHERE id = ? AND is_active = 1', [deviceId]);
     if (!device) {
       HttpServer.json(res, 403, { error: 'Device not authorized or inactive.' });
-      return;
+      return null;
     }
 
     // Verify HMAC Signature & Replay Drift Protection
@@ -443,24 +447,28 @@ export function registerPollerRoutes(server, ctx) {
     // Signature is mandatory: omitting the headers must not skip verification.
     if (!device.signing_key_hash || !timestampStr || !signature) {
       HttpServer.json(res, 401, { error: 'Missing X-Timestamp / X-Signature headers.' });
-      return;
+      return null;
     }
 
-    {
-      const ts = Number(timestampStr);
-      const now = Date.now();
-      if (isNaN(ts) || Math.abs(now - ts) > 60000) {
-        HttpServer.json(res, 401, { error: 'Timestamp drift exceeded validity window (replay protection triggered).' });
-        return;
-      }
-
-      const sigPayload = `${rawBodyText}:${timestampStr}`;
-      const isValid = verifyHmac(sigPayload, device.signing_key_hash, signature);
-      if (!isValid) {
-        HttpServer.json(res, 401, { error: 'Invalid cryptographic HMAC signature.' });
-        return;
-      }
+    const ts = Number(timestampStr);
+    if (isNaN(ts) || Math.abs(Date.now() - ts) > 60000) {
+      HttpServer.json(res, 401, { error: 'Timestamp drift exceeded validity window (replay protection triggered).' });
+      return null;
     }
+
+    if (!verifyHmac(`${rawBodyText}:${timestampStr}`, device.signing_key_hash, signature)) {
+      HttpServer.json(res, 401, { error: 'Invalid cryptographic HMAC signature.' });
+      return null;
+    }
+
+    return { device, deviceId, body, rawBodyText };
+  };
+
+  // --- ANDROID SMS GATEWAY OBSERVATION INGESTION ---
+  const handleAndroidSmsEvents = async (req, res, { requirePackage = false } = {}) => {
+    const signed = await readSignedDeviceRequest(req, res);
+    if (!signed) return;
+    const { device, deviceId, body } = signed;
 
     // Resolve Receiving Account for this merchant
     let receivingAccountId = body.receivingAccountId;
@@ -686,13 +694,11 @@ export function registerPollerRoutes(server, ctx) {
   server.post('/api/v1/observers/sms', (req, res) => handleAndroidSmsEvents(req, res, { requirePackage: false }));
 
   // --- ANDROID HEARTBEAT HANDLER ---
+  // Signed like observations: the heartbeat feeds the observer-health gate for new UPI sessions.
   const handleAndroidHeartbeat = async (req, res) => {
-    const body = await HttpServer.parseBody(req);
-    const deviceId = req.headers['x-device-id'] || body.deviceId;
-
-    if (deviceId) {
-      ctx.db.execute('UPDATE android_devices SET last_heartbeat_at = datetime(\'now\') WHERE id = ?', [deviceId]);
-    }
+    const signed = await readSignedDeviceRequest(req, res);
+    if (!signed) return;
+    ctx.db.execute('UPDATE android_devices SET last_heartbeat_at = datetime(\'now\') WHERE id = ?', [signed.deviceId]);
 
     HttpServer.json(res, 200, {
       status: 'HEARTBEAT_ACK',
