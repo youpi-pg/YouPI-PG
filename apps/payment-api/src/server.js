@@ -3,6 +3,8 @@ import { URL } from 'node:url';
 
 /** Security headers applied to every response emitted by the gateway. */
 const BASE_SECURITY_HEADERS = Object.freeze({
+  // Ignored by browsers on plain-http responses, so it is safe in localhost mode too.
+  'Strict-Transport-Security': 'max-age=31536000',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'SAMEORIGIN'

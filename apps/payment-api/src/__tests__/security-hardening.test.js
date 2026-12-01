@@ -197,6 +197,10 @@ describe('Security hardening (audit log, rate limit, checkout ownership, input l
     });
   });
 
+  test('responses carry HSTS (browsers apply it only over https)', async () => {
+    assert.match((await call('/health')).headers.get('strict-transport-security') || '', /max-age=\d+/);
+  });
+
   describe('rate limit', () => {
     const junk = extra => call('/api/v1/payments', {
       method: 'POST',

@@ -184,6 +184,7 @@ describe('Checkout Portal XSS / Redirect Hardening', () => {
       assert.equal(res.headers['x-content-type-options'], 'nosniff');
       assert.ok(res.headers['content-security-policy']);
       assert.notEqual(res.headers['access-control-allow-origin'], '*');
+      assert.match(res.headers['strict-transport-security'] || '', /max-age=\d+/);
     });
   });
 
