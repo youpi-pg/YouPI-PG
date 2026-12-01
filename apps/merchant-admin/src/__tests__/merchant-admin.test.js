@@ -46,6 +46,7 @@ describe('Merchant Admin Integration Tests', () => {
     const res = await get('/');
     assert.equal(res.status, 200);
     assert.ok(res.headers['content-type'].includes('text/html'));
+    assert.match(res.headers['strict-transport-security'] || '', /max-age=\d+/);
 
     assert.ok(res.text.includes('Real-Time Receiving Account Slot Ownership'));
     assert.ok(res.text.includes('Active Slot (5-Minute Window)'));

@@ -61,11 +61,9 @@ export function authGuard(req, res, pathname, url) {
     (level === 'observer' && safeEqual(presented, getObserverToken()))
   );
 
-  // If level is observer and an X-Device-Id is presented, pass to route handler for device verification
-  const deviceId = req.headers['x-device-id'];
-  const isDeviceRequest = level === 'observer' && Boolean(deviceId);
-
-  if (isBearerOk || isDeviceRequest) return false;
+  // A device id is not a credential: Android devices authenticate with their HMAC key on the
+  // /pollers/android/* and /observers/* routes, never here.
+  if (isBearerOk) return false;
 
   HttpServer.json(res, 401, { error: 'Unauthorized', code: 'AUTH_REQUIRED' });
   return true;
@@ -99,4 +97,19 @@ export function isPaymentOwner(req, session, ctx) {
     return ctx.merchantRepo.verifyApiKey(merchant, presented.trim());
   }
   return false;
+}
+
+/**
+ * Verified caller identity for the rate limiter: admin, observer, or a merchant whose API key
+ * checks out. Anything else (including a wrong key) is anonymous and limited by address.
+ * @returns {string|null}
+ */
+export function rateLimitPrincipal(req, ctx) {
+  if (isAdminRequest(req)) return 'admin';
+  if (hasBearer(req, getObserverToken())) return 'observer';
+  const merchantId = req.headers['x-merchant-id'];
+  const merchantKey = req.headers['x-merchant-key'];
+  if (typeof merchantId !== 'string' || typeof merchantKey !== 'string' || !merchantKey.trim()) return null;
+  const merchant = ctx.merchantRepo.findById(merchantId.trim()) || ctx.merchantRepo.findBySlug?.(merchantId.trim());
+  return merchant && ctx.merchantRepo.verifyApiKey(merchant, merchantKey) ? `merchant:${merchant.id}` : null;
 }

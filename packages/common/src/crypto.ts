@@ -99,7 +99,9 @@ export function hashPassword(password: string): string {
 /**
  * Verifies a password against a stored PBKDF2 hash.
  */
-export function verifyPassword(password: string, storedHash: string): boolean {
+export function verifyPassword(password: string, storedHash: string | null | undefined): boolean {
+  // OTP-only accounts have no password hash; treat them (and malformed input) as a mismatch.
+  if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
   const parts = storedHash.split(':');
   if (parts.length !== 3) return false;
 
@@ -108,5 +110,7 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   const originalHash = parts[2]!;
 
   const checkHash = crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(checkHash, 'hex'), Buffer.from(originalHash, 'hex'));
+  const expected = Buffer.from(originalHash, 'hex');
+  const actual = Buffer.from(checkHash, 'hex');
+  return expected.length === actual.length && crypto.timingSafeEqual(actual, expected);
 }

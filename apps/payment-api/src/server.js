@@ -3,6 +3,8 @@ import { URL } from 'node:url';
 
 /** Security headers applied to every response emitted by the gateway. */
 const BASE_SECURITY_HEADERS = Object.freeze({
+  // Ignored by browsers on plain-http responses, so it is safe in localhost mode too.
+  'Strict-Transport-Security': 'max-age=31536000',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'SAMEORIGIN'
@@ -14,15 +16,37 @@ function configuredOrigins() {
   }).filter(Boolean));
 }
 
+const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/**
+ * The caller's address. Forwarding headers are trusted only from a loopback peer (cloudflared
+ * or this deployment's own proxies); otherwise every tunnelled client would look like 127.0.0.1.
+ * @param {http.IncomingMessage} req
+ * @returns {string}
+ */
+export function clientIp(req) {
+  const peer = req.socket?.remoteAddress || 'unknown';
+  if (!LOOPBACK_PEERS.has(peer)) return peer;
+  const cloudflare = String(req.headers['cf-connecting-ip'] || '').trim();
+  if (cloudflare) return cloudflare;
+  const hops = String(req.headers['x-forwarded-for'] || '').split(',').map(hop => hop.trim()).filter(Boolean);
+  return hops.at(-1) || peer;
+}
+
 const requestWindows = new Map();
-function isRateLimited(req, pathname) {
-  if (req.method !== 'POST') return false;
+/**
+ * Fixed-window POST limiter. Callers with a verified credential (principal) get their own bucket,
+ * so anonymous traffic from the same address cannot exhaust it.
+ * @param {http.IncomingMessage} req
+ * @param {string} pathname
+ * @param {string|null} principal
+ */
+function isRateLimited(req, pathname, principal) {
   const now = Date.now();
-  const ip = req.socket?.remoteAddress || 'unknown';
   const windowMs = 60_000;
   const limit = pathname === '/api/v1/payments' ? 20
     : (/\/manual-utr$/.test(pathname) ? 8 : 120);
-  const key = `${ip}:${pathname}`;
+  const key = principal ? `principal:${principal}:${pathname}` : `ip:${clientIp(req)}:${pathname}`;
   let bucket = requestWindows.get(key);
   if (!bucket || now - bucket.startedAt >= windowMs) {
     bucket = { startedAt: now, count: 0 };
@@ -43,6 +67,8 @@ export class HttpServer {
     this.routes = [];
     this.guards = [];
     this.sseClients = new Map(); // sessionId -> Set of res objects
+    /** Returns a verified caller identity for rate limiting, or null for anonymous requests. */
+    this.rateLimitPrincipal = () => null;
   }
 
   /**
@@ -240,7 +266,7 @@ export class HttpServer {
       const pathname = parsedUrl.pathname;
       const method = req.method.toUpperCase();
 
-      if (isRateLimited(req, pathname)) {
+      if (method === 'POST' && isRateLimited(req, pathname, this.rateLimitPrincipal(req))) {
         res.setHeader('Retry-After', '60');
         HttpServer.json(res, 429, { error: 'Too many requests. Please retry shortly.' });
         return;

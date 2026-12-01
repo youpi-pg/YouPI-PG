@@ -111,7 +111,7 @@ export class ObservationNormalizer {
     } else {
       const extracted = extractIntelligentPaise(textContent);
       if (!extracted) {
-        throw new Error(`Observation normalization failed: could not extract valid monetary amount from payload text: "${textContent}"`);
+        throw new Error('Observation normalization failed: could not extract a valid monetary amount from the payload text.');
       }
       finalAmountPaise = extracted;
     }

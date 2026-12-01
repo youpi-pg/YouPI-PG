@@ -12,6 +12,12 @@ const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
  * @param {string} email
  * @returns {string | null}
  */
+/** First letter only, for answers given to anyone who types a mobile number. */
+function maskName(name) {
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  return trimmed ? `${trimmed[0]}***` : null;
+}
+
 function maskEmail(email) {
   if (!email || typeof email !== 'string') return null;
   const atIndex = email.indexOf('@');
@@ -58,6 +64,27 @@ export function registerCustomerRoutes(server, ctx) {
 
   // Throttles OTP dispatch per mobile number so the WhatsApp channel cannot be flooded/cost-abused.
   const otpRequestLog = new Map();
+
+  // Per-account password throttle: after MAX_FAILED_LOGINS wrong passwords the account refuses
+  // password logins for the rest of the window (WhatsApp OTP login stays available).
+  // shortcut: per-process memory, resets on restart; move to the DB if the API runs as several processes.
+  const MAX_FAILED_LOGINS = 10;
+  const FAILED_LOGIN_WINDOW_MS = 15 * 60_000;
+  const failedLogins = new Map();
+  const loginKey = identifier => (identifier.includes('@') ? identifier : normalizeMobile(identifier) || identifier).toLowerCase();
+  function isLoginLocked(key) {
+    const entry = failedLogins.get(key);
+    if (entry && Date.now() - entry.firstAt >= FAILED_LOGIN_WINDOW_MS) failedLogins.delete(key);
+    return (failedLogins.get(key)?.count || 0) >= MAX_FAILED_LOGINS;
+  }
+  function recordFailedLogin(key) {
+    const now = Date.now();
+    if (failedLogins.size > 10_000) {
+      for (const [k, v] of failedLogins) if (now - v.firstAt >= FAILED_LOGIN_WINDOW_MS) failedLogins.delete(k);
+    }
+    const entry = failedLogins.get(key) || { firstAt: now, count: 0 };
+    failedLogins.set(key, { ...entry, count: entry.count + 1 });
+  }
 
   // Throttles check-user inquiries to prevent bulk mobile number scanning / user enumeration.
   const checkUserRateMap = new Map();
@@ -164,8 +191,7 @@ export function registerCustomerRoutes(server, ctx) {
       exists: Boolean(existingUser),
       mobileNumber: cleanMobile,
       customer: existingUser ? {
-        id: existingUser.id,
-        name: existingUser.name,
+        name: maskName(existingUser.name),
         email: maskEmail(existingUser.email),
         mobileNumber: cleanMobile
       } : null
@@ -362,7 +388,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_WHATSAPP_OTP_LOGGED_IN',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { mobileNumber: customer.mobileNumber, email: customer.email }
+        details: {}
       });
     }
 
@@ -460,7 +486,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_REGISTERED',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { email: customer.email, mobileNumber: customer.mobileNumber }
+        details: {}
       });
     }
 
@@ -493,11 +519,20 @@ export function registerCustomerRoutes(server, ctx) {
       return;
     }
 
+    const throttleKey = loginKey(identifier);
+    if (isLoginLocked(throttleKey)) {
+      res.setHeader('Retry-After', String(FAILED_LOGIN_WINDOW_MS / 1000));
+      HttpServer.json(res, 429, { error: 'Too many failed attempts. Try again later or sign in with a WhatsApp code.', code: 'LOGIN_THROTTLED' });
+      return;
+    }
+
     const verified = ctx.customerRepo.verifyCredentials(identifier, password);
     if (!verified) {
+      recordFailedLogin(throttleKey);
       HttpServer.json(res, 401, { error: 'Invalid credentials. Please check your email/mobile and password.' });
       return;
     }
+    failedLogins.delete(throttleKey);
 
     // Server-side Ban Enforcement (Section 3)
     if (verified.status === 'BANNED') {
@@ -527,7 +562,7 @@ export function registerCustomerRoutes(server, ctx) {
         action: 'CUSTOMER_LOGGED_IN',
         actorType: 'CUSTOMER',
         actorId: verified.id,
-        details: { identifier }
+        details: {}
       });
     }
 

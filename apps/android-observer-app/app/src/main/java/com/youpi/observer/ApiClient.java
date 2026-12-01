@@ -135,17 +135,22 @@ public class ApiClient {
         if (!isPaired()) return false;
 
         String deviceId = prefs.getString("device_id", null);
+        String signingKey = prefs.getString("signing_key", null);
         String baseUrl = getBaseUrl();
         String endpoint = baseUrl + "/api/v1/pollers/android/heartbeat";
 
         try {
+            String tsStr = String.valueOf(System.currentTimeMillis());
             JSONObject json = new JSONObject();
             json.put("deviceId", deviceId);
-            json.put("timestamp", System.currentTimeMillis());
+            json.put("timestamp", Long.parseLong(tsStr));
             json.put("batteryPercent", 100);
             json.put("isCharging", true);
 
-            String response = postJson(endpoint, json.toString(), deviceId, null, null);
+            // The server only accepts heartbeats signed with the device key (they feed the observer-health gate).
+            String bodyString = json.toString();
+            String signature = calculateHmacSha256(bodyString + ":" + tsStr, signingKey);
+            String response = postJson(endpoint, bodyString, deviceId, tsStr, signature);
             return response != null;
         } catch (Exception e) {
             Log.e(TAG, "Heartbeat error: " + e.getMessage());

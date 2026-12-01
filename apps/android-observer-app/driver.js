@@ -182,16 +182,20 @@ export class AndroidObserverDriver {
   }
 
   async sendHeartbeat() {
-    if (!this.deviceId) throw new Error('Cannot send heartbeat: device not paired.');
+    if (!this.deviceId || !this.signingKey) throw new Error('Cannot send heartbeat: device not paired.');
     const url = `${this.apiBaseUrl}/api/v1/pollers/android/heartbeat`;
+    const timestamp = Date.now().toString();
+    const bodyString = JSON.stringify({ deviceId: this.deviceId, timestamp: Number(timestamp) });
 
     const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Device-Id': this.deviceId
+        'X-Device-Id': this.deviceId,
+        'X-Timestamp': timestamp,
+        'X-Signature': generateHmac(`${bodyString}:${timestamp}`, this.signingKey)
       },
-      body: JSON.stringify({ deviceId: this.deviceId, timestamp: Date.now() })
+      body: bodyString
     });
 
     return await res.json();

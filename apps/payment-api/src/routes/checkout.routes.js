@@ -13,6 +13,16 @@ const CLOSED_CHECKOUT_STATES = [
   PaymentStatus.CANCELLED
 ];
 
+/** Customer id behind the request's customer session token (Bearer, X-Customer-Token, body or cookie). */
+function requestCustomerId(req, body, ctx) {
+  const authHeader = req.headers['authorization'] || '';
+  const cookie = /(?:^|;\s*)youpi_session=([^;]+)/.exec(req.headers['cookie'] || '');
+  const token = body?.token || body?.sessionToken || req.headers['x-customer-token'] ||
+    (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null) || cookie?.[1] || null;
+  if (!token || typeof token !== 'string' || !ctx?.customerSessionRepo) return null;
+  return ctx.customerSessionRepo.findByToken(token.trim())?.customer?.id || null;
+}
+
 /**
  * Validates device access to an active payment session.
  * Enforces:
@@ -48,6 +58,16 @@ function checkSessionDeviceAccess(session, req, body = null, ctx = null) {
 
   // If session does not have a device binding yet:
   if (!session.deviceId) {
+    // Device binding is the usual guard. Until there is one, a customer-bound session may still only
+    // be changed by that customer or the owning merchant, not by anyone who learns the payment id.
+    if (session.customerId && req.method !== 'GET' && !isPaymentOwner(req, session, ctx) &&
+        requestCustomerId(req, body, ctx) !== session.customerId) {
+      return {
+        allowed: false,
+        statusCode: 401,
+        body: { error: 'Sign in as the customer this payment belongs to.', code: 'CUSTOMER_SESSION_REQUIRED', session_id: session.id }
+      };
+    }
     if (requestingDeviceId) {
       const credCheck = verifyRegisteredDeviceCredentials({
         deviceId: requestingDeviceId,
@@ -776,6 +796,13 @@ export function registerCheckoutRoutes(server, ctx) {
       return;
     }
 
+    if (session.customerId && session.customerId !== customer.id) {
+      HttpServer.json(res, 409, {
+        error: 'Payment session is already bound to another customer identity and cannot be mutated or reassigned.'
+      });
+      return;
+    }
+
     // Device-level session binding validation
     const deviceAccess = checkSessionDeviceAccess(session, req, body, ctx);
     if (!deviceAccess.allowed) {
@@ -784,13 +811,6 @@ export function registerCheckoutRoutes(server, ctx) {
     }
     if (deviceAccess.boundDeviceId && ctx.deviceRepo) {
       try { ctx.deviceRepo.associateCustomer(deviceAccess.boundDeviceId, customer.id); } catch {}
-    }
-
-    if (session.customerId && session.customerId !== customer.id) {
-      HttpServer.json(res, 409, {
-        error: 'Payment session is already bound to another customer identity and cannot be mutated or reassigned.'
-      });
-      return;
     }
 
     // Check for active customer session conflict
@@ -897,7 +917,7 @@ export function registerCheckoutRoutes(server, ctx) {
         action: 'CUSTOMER_AUTHENTICATED_AND_BOUND',
         actorType: 'CUSTOMER',
         actorId: customer.id,
-        details: { email: customer.email, mobileNumber: customer.mobileNumber, sessionStatus: queueResult.status, hasActiveSessionConflict }
+        details: { customerId: customer.id, sessionStatus: queueResult.status, hasActiveSessionConflict }
       });
     }
 

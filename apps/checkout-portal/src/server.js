@@ -11,6 +11,8 @@ const __dirname = path.dirname(__filename);
 
 /** Security headers applied to every response served by the portal. */
 const BASE_SECURITY_HEADERS = Object.freeze({
+  // Ignored by browsers on plain-http responses, so it is safe in localhost mode too.
+  'Strict-Transport-Security': 'max-age=31536000',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -64,6 +66,7 @@ export function checkoutFrameHeaders(env = process.env) {
     ? `'self' ${configured.join(' ')}`
     : (isProductionLike(env) ? "'self'" : '*');
   return {
+    'Strict-Transport-Security': BASE_SECURITY_HEADERS['Strict-Transport-Security'],
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Content-Security-Policy': `default-src 'self' data: blob:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors ${frameAncestors}; base-uri 'none'; form-action 'self'; object-src 'none'`
@@ -459,7 +462,7 @@ export class CheckoutServer {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
-          'Access-Control-Allow-Origin': '*'
+          ...BASE_SECURITY_HEADERS
         });
         res.end(html);
         return;

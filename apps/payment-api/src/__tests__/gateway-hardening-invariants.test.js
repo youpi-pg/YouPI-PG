@@ -595,7 +595,7 @@ describe('Gateway Hardening & Invariant Protection Test Suite (#23, #25, #26, #2
 
     assert.equal(res.status, 200);
     assert.equal(res.body.exists, true);
-    assert.equal(res.body.customer.name, 'Secret User');
+    assert.equal(res.body.customer.name, 'S***');
     assert.match(res.body.customer.email, /^se\*\*\*@corporate\.example\.com$/);
   });
 
@@ -633,8 +633,9 @@ describe('Gateway Hardening & Invariant Protection Test Suite (#23, #25, #26, #2
       req.end();
     });
 
-    assert.equal(rawRes.status, 200);
-    assert.equal(rawRes.body.customer, null);
+    // Order ids are guessable: without a credential the order is not even confirmed to exist.
+    assert.equal(rawRes.status, 404);
+    assert.equal(rawRes.body.customer, undefined);
 
     // Authenticated request with X-Merchant-Key
     const merchant = new MerchantRepository(testDb).findById(merchantId);

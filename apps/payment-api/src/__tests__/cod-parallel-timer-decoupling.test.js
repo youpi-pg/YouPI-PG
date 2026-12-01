@@ -11,6 +11,8 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
   let baseUrl;
   let testDb;
 
+  let customerToken;
+
   before(async () => {
     testDb = new Database({ inMemory: true });
     apiInstance = await startPaymentApi(6196, testDb);
@@ -41,6 +43,9 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
        VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`,
       ['00000000-0000-0000-0000-000000000099', 'Rohan Verma', '9123456789', 'rohan@example.com']
     );
+    // The sessions below are bound to this customer, so checkout actions carry their session token.
+    customerToken = apiInstance.app.context.customerSessionRepo
+      .create({ customerId: '00000000-0000-0000-0000-000000000099' }).token;
   });
 
   after(async () => {
@@ -61,7 +66,9 @@ describe('COD Parallel Timer & UPI Queue Decoupling Suite', () => {
           method: options.method || 'GET',
           headers: {
             'Content-Type': 'application/json',
-            ...authHeadersFor(path), ...(options.headers || {})
+            ...authHeadersFor(path),
+            ...(path.startsWith('/api/v1/checkout/') ? { 'x-customer-token': customerToken } : {}),
+            ...(options.headers || {})
           }
         },
         res => {
