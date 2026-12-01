@@ -73,6 +73,42 @@ describe('Security hardening (audit log, rate limit, checkout ownership, input l
     });
   });
 
+  describe('checkout actions on a customer-bound session without a device binding', () => {
+    const register = async (mobile, name) => {
+      const res = await call('/api/v1/customer/register', {
+        method: 'POST',
+        body: { name, email: `${mobile}@example.com`, mobileNumber: mobile, password: 'Str0ng!Passw0rd' }
+      });
+      assert.equal(res.status, 201);
+      return (await res.json()).token;
+    };
+
+    test('only the bound customer (or the merchant) can cancel it', async () => {
+      const tokenA = await register('9000000611', 'Customer A');
+      const tokenB = await register('9000000622', 'Customer B');
+      const created = await call('/api/v1/payments', {
+        method: 'POST',
+        headers: { ...admin, 'X-Merchant-Id': MERCHANT_ID },
+        body: { orderId: 'OWN-CANCEL-1', amount: '49.00' }
+      });
+      assert.equal(created.status, 201);
+      const { paymentId } = await created.json();
+      const bind = await call(`/api/v1/checkout/${paymentId}/bind-customer`, { method: 'POST', headers: { Authorization: `Bearer ${tokenB}` }, body: {} });
+      assert.equal(bind.status, 200);
+      const status = () => ctx.sessionRepo.findById(paymentId).status;
+
+      const byA = await call(`/api/v1/checkout/${paymentId}/cancel`, { method: 'POST', headers: { Authorization: `Bearer ${tokenA}` }, body: {} });
+      assert.equal(byA.status, 401);
+      const anonymous = await call(`/api/v1/checkout/${paymentId}/cancel`, { method: 'POST', body: {} });
+      assert.equal(anonymous.status, 401);
+      assert.notEqual(status(), 'CANCELLED');
+
+      const byB = await call(`/api/v1/checkout/${paymentId}/cancel`, { method: 'POST', headers: { Authorization: `Bearer ${tokenB}` }, body: {} });
+      assert.equal(byB.status, 200);
+      assert.equal(status(), 'CANCELLED');
+    });
+  });
+
   describe('rate limit', () => {
     const junk = extra => call('/api/v1/payments', {
       method: 'POST',

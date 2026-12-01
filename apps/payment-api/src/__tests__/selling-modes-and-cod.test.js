@@ -184,9 +184,15 @@ describe('Architectural Update: Selling Modes (Online vs Offline), COD Flow, & C
     assert.equal(payBRes.body.status, PaymentStatus.QUEUED);
     assert.equal(payBRes.body.queuePosition, 1);
 
-    // Customer A switches to COD and confirms Cash on Delivery order
+    // Customer A switches to COD and confirms Cash on Delivery order. The session is bound to
+    // Customer A but not to a device, so only Customer A's own session may confirm it.
+    const anonymousCod = await request(`/api/v1/checkout/${paymentIdA}/confirm-cod`, { method: 'POST' });
+    assert.equal(anonymousCod.status, 401);
+    const customerToken = apiInstance.app.context.customerSessionRepo
+      .create({ customerId: '00000000-0000-0000-0000-000000000099' }).token;
     const confirmCodRes = await request(`/api/v1/checkout/${paymentIdA}/confirm-cod`, {
-      method: 'POST'
+      method: 'POST',
+      headers: { 'x-customer-token': customerToken }
     });
 
     assert.equal(confirmCodRes.status, 200);

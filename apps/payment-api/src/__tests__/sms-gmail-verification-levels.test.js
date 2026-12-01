@@ -110,9 +110,12 @@ describe('2-Level Verification (SMS Gateway + Gmail) & Queue Management Tests', 
     assert.ok(state.conflictingSession);
     assert.equal(state.conflictingSession.id, session1.id);
 
-    // Retrying new payment clears old conflict
+    // Retrying new payment clears old conflict. The session is customer-bound with no device,
+    // so the retry must come from that customer's own session.
+    const customerToken = apiInstance.app.context.customerSessionRepo.create({ customerId: customer.id }).token;
     const retryRes = await authFetch(`${baseUrl}/api/v1/checkout/${session2.id}/retry-new-payment`, {
-      method: 'POST'
+      method: 'POST',
+      headers: { 'x-customer-token': customerToken }
     });
     assert.equal(retryRes.status, 200);
 
