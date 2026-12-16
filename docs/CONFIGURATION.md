@@ -29,6 +29,9 @@
 | `YOUPI_BIND_HOST` | `127.0.0.1` | Interface the services listen on. Use `0.0.0.0` only on a trusted network (e.g. to pair the Android observer over LAN) |
 | `YOUPI_ALLOWED_RETURN_ORIGINS` | unset | Comma-separated origins accepted in `returnUrl` when a server creates a payment session |
 | `RECEIVING_ACCOUNT_ID` | unset | Receiving account id the Gmail observer attributes credits to. The observer stays in standby until set |
+| `DUMMY_SHOP_PORT` | `5100` | Port of the optional 3-product dummy test shop started with `npm run shop` |
+| `DUMMY_SHOP_PUBLIC_URL` | `http://localhost:<port>` | Public origin of the dummy shop, used as the payment return URL. Add it to `YOUPI_ALLOWED_RETURN_ORIGINS` |
+| `DUMMY_SHOP_CHECKOUT_URL` | `http://localhost:7000` | Checkout portal origin the shop redirects buyers to. Add it to `YOUPI_ALLOWED_ORIGINS` so the checkout page can call the gateway |
 | `YOUPI_ALLOW_DEV_TOOLS` | unset | Developer test-mode / simulator endpoints (`/admin/dev/*`, `simulate-observation`) are refused when `NODE_ENV=production` unless this is `true` |
 | `GMAIL_REDIRECT_URI` | derived | Gmail OAuth redirect URI. Defaults to `<gmail host from your configured domain>/oauth/callback` |
 | `ANDROID_HEARTBEAT_TIMEOUT_MS` | `180000` | Inactivity window before Android device is marked DISCONNECTED |
