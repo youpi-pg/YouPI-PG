@@ -251,6 +251,9 @@ export function registerCustomerRoutes(server, ctx) {
     }
 
     console.log(`[CustomerAuth] OTP generated for +91${cleanMobile} (expires in 5 mins)`);
+    if (process.env.YOUPI_EXPOSE_DEV_OTP === 'true' && process.env.NODE_ENV !== 'production') {
+      console.log(`[CustomerAuth][DEV ONLY] OTP for +91${cleanMobile}: ${otpCode}`);
+    }
 
     HttpServer.json(res, 200, {
       success: true,

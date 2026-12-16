@@ -2815,6 +2815,22 @@
       });
     }
 
+    // Merchant-signed-in buyer: the store already collected name/phone, so it hands over a
+    // short-lived customer session in the URL fragment (never sent to any server or log).
+    try {
+      const m = /[#&]ypg_auth=([A-Za-z0-9_-]+)/.exec(window.location.hash || '');
+      if (m) {
+        const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+        const auth = JSON.parse(decodeURIComponent(escape(atob(b64))));
+        if (auth && auth.i && auth.t) {
+          // The merchant-vouched buyer replaces any identity left in this browser by earlier sessions.
+          clearPreservedIdentity();
+          savePreservedIdentity({ id: auth.i, name: auth.n || 'Customer' }, auth.t);
+        }
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    } catch (e) { }
+
     // Boot checkout - restore preserved 1-week identity if available
     const bootPreserved = getPreservedIdentity();
     if (bootPreserved && bootPreserved.customer) {

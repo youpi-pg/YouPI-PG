@@ -311,6 +311,43 @@ export function registerPaymentRoutes(server, ctx) {
       }
     }
 
+    // Merchant-asserted customer (skips the checkout login screen).
+    // Only a caller holding a VALID merchant key may assert a buyer's identity, and only for a
+    // customer that is new or whose phone has never been OTP-verified (never takes over a
+    // verified account). Disable with YOUPI_MERCHANT_ASSERTED_CUSTOMER=false.
+    let customerAuth = null;
+    const merchantKeyAuthed = presentedMerchantKey !== undefined && presentedMerchantKey !== null;
+    const assertedCust = body.customer || null;
+    const assertedPhone = assertedCust && (assertedCust.mobileNumber || assertedCust.phoneNumber || assertedCust.phone);
+    const assertedName = assertedCust && (assertedCust.name || assertedCust.fullName);
+    if (
+      merchantKeyAuthed && assertedPhone && assertedName && ctx.customerRepo && ctx.customerSessionRepo &&
+      process.env.YOUPI_MERCHANT_ASSERTED_CUSTOMER !== 'false'
+    ) {
+      try {
+        let cust = ctx.customerRepo.findByMobile(String(assertedPhone).replace(/\D/g, '').slice(-10));
+        if (!cust) {
+          cust = ctx.customerRepo.create({
+            name: assertedName,
+            mobileNumber: assertedPhone,
+            email: assertedCust.email || undefined,
+            isPhoneVerified: false
+          });
+        }
+        if (cust && !cust.isPhoneVerified && !ctx.customerRepo.isBanned(cust.id)) {
+          const cs = ctx.customerSessionRepo.create({
+            customerId: cust.id,
+            ipAddress: req.socket?.remoteAddress || null,
+            userAgent: req.headers['user-agent'] || null,
+            ttlHours: 24
+          });
+          customerAuth = { customerId: cust.id, name: cust.name, token: cs.token };
+        }
+      } catch (err) {
+        console.warn(`[Payments] Merchant-asserted customer skipped: ${err.message}`);
+      }
+    }
+
     // Server-side Ban Enforcement (Section 3)
     if (customerId && ctx.customerRepo && ctx.customerRepo.isBanned(customerId)) {
       HttpServer.json(res, 403, {
@@ -403,7 +440,8 @@ export function registerPaymentRoutes(server, ctx) {
       currency: session.currency,
       status: queueResult.status,
       queuePosition: queueResult.queuePosition,
-      checkoutUrl: `${resolveCheckoutBaseUrl(merchant)}/checkout/${session.id}`
+      checkoutUrl: `${resolveCheckoutBaseUrl(merchant)}/checkout/${session.id}`,
+      ...(customerAuth ? { customerAuth } : {})
     });
   });
 
