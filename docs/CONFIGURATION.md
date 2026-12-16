@@ -25,6 +25,10 @@
 | `OBSERVER_API_TOKEN` | auto-generated | Bearer token the local Gmail/SMS observers use to submit observations (`data/.secrets/observer_api_token`) |
 | `COIN_STORE_WEBHOOK_SECRET` | auto-generated | Webhook secret seeded for the default merchant and used by the demo coin store (`data/.secrets/coin_store_webhook_secret`) |
 | `YOUPI_EXPOSE_DEV_OTP` | unset | Set to `true` for local development to get the OTP in the `send-otp` response. Ignored when `NODE_ENV=production` |
+| `YOUPI_MERCHANT_ASSERTED_CUSTOMER` | `true` | When a server creates a payment with a valid `X-Merchant-Key` and a `customer` (name + phone), the checkout skips the customer details screen. Set `false` to always require the OTP/details flow |
+| `YOUPI_BIND_HOST` | `127.0.0.1` | Interface the services listen on. Use `0.0.0.0` only on a trusted network (e.g. to pair the Android observer over LAN) |
+| `YOUPI_ALLOWED_RETURN_ORIGINS` | unset | Comma-separated origins accepted in `returnUrl` when a server creates a payment session |
+| `RECEIVING_ACCOUNT_ID` | unset | Receiving account id the Gmail observer attributes credits to. The observer stays in standby until set |
 | `YOUPI_ALLOW_DEV_TOOLS` | unset | Developer test-mode / simulator endpoints (`/admin/dev/*`, `simulate-observation`) are refused when `NODE_ENV=production` unless this is `true` |
 | `GMAIL_REDIRECT_URI` | derived | Gmail OAuth redirect URI. Defaults to `<gmail host from your configured domain>/oauth/callback` |
 | `ANDROID_HEARTBEAT_TIMEOUT_MS` | `180000` | Inactivity window before Android device is marked DISCONNECTED |
