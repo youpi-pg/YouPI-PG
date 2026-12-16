@@ -3074,6 +3074,8 @@
         const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
         const auth = JSON.parse(decodeURIComponent(escape(atob(b64))));
         if (auth && auth.i && auth.t) {
+          // The merchant-vouched buyer replaces any identity left in this browser by earlier sessions.
+          clearPreservedIdentity();
           savePreservedIdentity({ id: auth.i, name: auth.n || 'Customer' }, auth.t);
         }
         history.replaceState(null, '', window.location.pathname + window.location.search);
