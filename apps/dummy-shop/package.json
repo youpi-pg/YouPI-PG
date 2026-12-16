@@ -1,0 +1,12 @@
+{
+  "name": "dummy-shop",
+  "version": "1.0.0",
+  "description": "Tiny 3-product demo shop for end-to-end YOUPI PG payment testing",
+  "type": "module",
+  "main": "./src/server.js",
+  "scripts": { "start": "node src/server.js" },
+  "dependencies": {
+    "@youpi/common": "*",
+    "@youpi/merchant-sdk": "*"
+  }
+}
