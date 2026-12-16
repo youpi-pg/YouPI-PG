@@ -581,6 +581,15 @@ export class CoinWalletStoreServer {
               amount: amountStr,
               currency: 'INR',
               returnUrl,
+              // Buyer details the store already collected on its own order page: lets the
+              // gateway skip its own name/phone/email login screen.
+              customer: (data.customer && data.customer.name && (data.customer.phone || data.customer.phoneNumber))
+                ? {
+                    name: String(data.customer.name).slice(0, 80),
+                    phoneNumber: String(data.customer.phone || data.customer.phoneNumber).slice(0, 20),
+                    email: data.customer.email ? String(data.customer.email).slice(0, 120) : undefined
+                  }
+                : undefined,
               metadata: {
                 coins,
                 packName
@@ -601,6 +610,13 @@ export class CoinWalletStoreServer {
             let resolvedCheckoutUrl = payment.checkoutUrl;
             if (this.publicBaseUrl.includes('localhost') || this.publicBaseUrl.includes('127.0.0.1')) {
               resolvedCheckoutUrl = `${this.publicBaseUrl}/checkout/${payment.paymentId}`;
+            }
+            // Hand the pre-authenticated buyer session to the checkout page via the URL
+            // fragment (browsers never send the fragment to any server).
+            if (payment.customerAuth && payment.customerAuth.token) {
+              const authJson = JSON.stringify({ i: payment.customerAuth.customerId, n: payment.customerAuth.name, t: payment.customerAuth.token });
+              const authB64 = Buffer.from(authJson, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+              resolvedCheckoutUrl += `#ypg_auth=${authB64}`;
             }
 
             res.writeHead(200, {

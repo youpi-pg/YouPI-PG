@@ -120,7 +120,9 @@ async function startGatewayPurchase() {
       body: JSON.stringify({
         price: currentAmount,
         productName: 'YOUPI PG Enterprise Gateway Suite',
-        coins: Math.round(currentAmount)
+        coins: Math.round(currentAmount),
+        // Demo buyer. In a real store, send the details from your own order page here.
+        customer: window.YOUPI_DEMO_CUSTOMER || { name: 'Test Buyer', phone: '9876543210', email: 'test.buyer@example.com' }
       })
     });
 

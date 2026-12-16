@@ -1660,6 +1660,9 @@
       if (methodSelector && data.method === 'MANUAL_UPI') methodSelector.style.display = 'none';
       const b = data.branding || {};
       const appName = b.appName || 'YouPI PG';
+      // Status polls can omit merchantName; keep the last known value so the header never regresses to a placeholder.
+      if (data.merchantName) window.__ypgMerchantName = data.merchantName;
+      else if (window.__ypgMerchantName) data.merchantName = window.__ypgMerchantName;
       const merchantName = data.merchantName || 'Merchant Checkout';
 
       // 1. Dynamic Title
@@ -3062,6 +3065,20 @@
         }
       });
     }
+
+    // Merchant-signed-in buyer: the store already collected name/phone, so it hands over a
+    // short-lived customer session in the URL fragment (never sent to any server or log).
+    try {
+      const m = /[#&]ypg_auth=([A-Za-z0-9_-]+)/.exec(window.location.hash || '');
+      if (m) {
+        const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+        const auth = JSON.parse(decodeURIComponent(escape(atob(b64))));
+        if (auth && auth.i && auth.t) {
+          savePreservedIdentity({ id: auth.i, name: auth.n || 'Customer' }, auth.t);
+        }
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    } catch (e) { }
 
     // Boot checkout - restore preserved 1-week identity if available
     const bootPreserved = getPreservedIdentity();
