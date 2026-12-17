@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateQrSvg, generateStandSvg, generateStandHtml, formatIndianMobile } from '@youpi/core';
 import { getInternalServiceToken, buildStandUpiUri, toPaise } from '@youpi/common';
+import { BRANDING_CONFIG } from './config/branding.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -221,15 +222,21 @@ export class CheckoutServer {
   renderHtml(paymentId, state) {
     let html = this.loadTemplateWithPartials();
 
-    const appName = state?.branding?.appName || (process.env.DEFAULT_APP_NAME || '').trim() || 'YouPI PG';
-    const primaryColor = state?.branding?.primaryColor || (process.env.DEFAULT_PRIMARY_COLOR || '').trim() || '#0b63e5';
-    const merchantName = state?.merchantName || 'Merchant Checkout';
+    // White-label defaults come from the centralized branding config (PR #80): a
+    // minimal/demo payment state renders as the gateway's own brand instead of
+    // hardcoded placeholders. Merchant state and env overrides still win.
+    const appName = state?.branding?.appName || (process.env.DEFAULT_APP_NAME || '').trim() || BRANDING_CONFIG.appName;
+    const primaryColor = state?.branding?.primaryColor || (process.env.DEFAULT_PRIMARY_COLOR || '').trim() || BRANDING_CONFIG.primaryColor;
+    const merchantName = state?.merchantName || BRANDING_CONFIG.businessName;
     const orderId = state?.orderId || '';
-    const logoUrl = state?.branding?.logoUrl || (process.env.DEFAULT_LOGO_URL || '').trim() || '';
+    const logoUrl = state?.branding?.logoUrl || (process.env.DEFAULT_LOGO_URL || '').trim() || BRANDING_CONFIG.logoUrl;
     const sidebarNotice = state?.branding?.sidebarNotice || 'Fast & Secure 256-Bit Encrypted Payments';
     const counterInstructions = state?.branding?.counterInstructions || 'Please visit the billing counter and present this screen to the cashier.';
     const footerGuarantee = state?.branding?.footerGuarantee || (process.env.DEFAULT_FOOTER_GUARANTEE || '').trim() || `Secured by ${appName} & 256-Bit Bank Encryption`;
-    const trustBadgeText = state?.branding?.trustBadgeText || (process.env.DEFAULT_TRUST_BADGE_TEXT || '').trim() || `${appName} Verified Business`;
+    // The "Powered by" badge belongs to the gateway's own default brand; a custom
+    // app name (env or merchant) reads as `<brand> Verified Business` instead.
+    const trustBadgeText = state?.branding?.trustBadgeText || (process.env.DEFAULT_TRUST_BADGE_TEXT || '').trim()
+      || (appName === BRANDING_CONFIG.appName ? BRANDING_CONFIG.trustBadgeText : `${appName} Verified Business`);
     const vpa = state?.payeeVpa || state?.vpa || 'merchant@upi';
 
     // In production and localhost, use relative '' so browser requests hit the checkout portal /api proxy
@@ -272,6 +279,9 @@ export class CheckoutServer {
       AMOUNT: state?.amount || '0.00',
       VPA: vpa,
       LOGO_URL: logoUrl,
+      // Default support contacts for the help modal when the merchant supplies none.
+      SUPPORT_EMAILS: BRANDING_CONFIG.supportEmails.join(', '),
+      SUPPORT_MOBILES: BRANDING_CONFIG.supportMobiles.join(', '),
       SIDEBAR_NOTICE: sidebarNotice,
       COUNTER_INSTRUCTIONS: counterInstructions,
       SERVER_HEALTH_CLASS: healthClass,
@@ -380,6 +390,32 @@ export class CheckoutServer {
             'Access-Control-Allow-Origin': '*'
           });
           fs.createReadStream(iconPath).pipe(res);
+          return;
+        }
+      }
+
+      // Static fonts: GET /fonts/:filename with the same traversal guard as
+      // icons. The portal's CSP is default-src 'self', so Inter and JetBrains
+      // Mono have to be served from here — a webfont host would be blocked.
+      if (pathname.startsWith('/fonts/')) {
+        const fontName = path.basename(pathname);
+        const fontDir = path.resolve(__dirname, '..', 'public', 'fonts');
+        const fontPath = path.resolve(fontDir, fontName);
+        const relative = path.relative(fontDir, fontPath);
+        const isSecure = relative && !relative.startsWith('..') && !path.isAbsolute(relative);
+        if (isSecure && fs.existsSync(fontPath)) {
+          const ext = path.extname(fontName).toLowerCase();
+          const contentType = ext === '.woff2'
+            ? 'font/woff2'
+            : ext === '.woff'
+              ? 'font/woff'
+              : 'text/plain; charset=utf-8';
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'Cache-Control': 'public, max-age=604800',
+            'Access-Control-Allow-Origin': '*'
+          });
+          fs.createReadStream(fontPath).pipe(res);
           return;
         }
       }
