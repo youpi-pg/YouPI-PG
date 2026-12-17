@@ -248,7 +248,9 @@ describe('Checkout Portal Integration Tests', () => {
 
       assert.ok(html.includes('CustomPay Gateway Checkout'));
       assert.ok(html.includes('CustomPay Gateway Verified Business'));
-      assert.ok(html.includes('200+ orders verified this month by CustomPay Gateway'));
+      // The subbanner states a verifiable fact (server-side verification), not an
+      // invented order count — see the honesty gate in the Hallmark brief.
+      assert.ok(html.includes('Payments verified server-side by CustomPay Gateway'));
       assert.ok(html.includes('CustomPay Gateway Help &amp; Support'));
 
       process.env = { ...origEnv };

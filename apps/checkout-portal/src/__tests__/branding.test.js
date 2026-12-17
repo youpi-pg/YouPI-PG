@@ -31,7 +31,8 @@ describe('White-Label Branding & Checkout Identity Tests', () => {
 
     // 6. Splash screen and footer powered by text
     assert.ok(html.includes('<strong id="splashSecuredByText" style="color:var(--ypg-blue); font-size:15px; letter-spacing:-0.2px;">Mitto Pay</strong>'), 'Splash footer must say Mitto Pay');
-    assert.ok(html.includes('Secured by Mitto Pay & 256-Bit Bank Encryption'), 'Footer must say Secured by Mitto Pay');
+    // `&` is HTML-escaped in the rendered source; the browser shows "Secured by Mitto Pay & 256-Bit Bank Encryption".
+    assert.ok(html.includes('Secured by Mitto Pay &amp; 256-Bit Bank Encryption'), 'Footer must say Secured by Mitto Pay');
 
     // 7. Success & Processing wording
     assert.ok(html.includes('Processing payment securely with Mitto Pay'), 'Processing modal must state Mitto Pay');

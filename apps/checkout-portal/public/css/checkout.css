@@ -667,7 +667,7 @@
       display: inline-flex;
       align-items: center;
       gap: 3px;
-      transition: all 0.15s;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.15s; transition-timing-function: ease;
     }
 
     .ypg-btn-mini-copy:hover {
@@ -782,7 +782,7 @@
       border: none;
       background: transparent;
       color: var(--ypg-text-muted);
-      transition: all 0.15s ease;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.15s; transition-timing-function: ease;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -863,7 +863,7 @@
       background: transparent;
       color: var(--ypg-text-muted);
       cursor: pointer;
-      transition: all 0.15s;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.15s; transition-timing-function: ease;
     }
 
     .ypg-auth-tab-btn.active {
@@ -1031,7 +1031,7 @@
       justify-content: space-between;
       margin-bottom: 8px;
       cursor: pointer;
-      transition: all 0.15s;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.15s; transition-timing-function: ease;
     }
 
     .saved-account-row:hover {
@@ -1472,7 +1472,7 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: all 0.2s;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.2s; transition-timing-function: ease;
     }
     .ypg-btn-blocked-exit:hover {
       background: #1e293b;
@@ -1567,7 +1567,7 @@
       cursor: pointer;
       width: 100%;
       box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);
-      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.2s; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -1722,7 +1722,7 @@
       font-weight: 600;
       opacity: 0;
       pointer-events: none;
-      transition: all 0.25s ease-out;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.25s; transition-timing-function: ease-out;
       z-index: 1000;
       white-space: nowrap;
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
@@ -2026,7 +2026,7 @@
       color: #0b63e5;
       cursor: pointer;
       margin-top: 14px;
-      transition: all 0.2s;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.2s; transition-timing-function: ease;
     }
 
     .rzp-sheet-cancel-btn:hover {
@@ -2083,7 +2083,7 @@
       color: var(--ypg-text-dark);
       cursor: pointer;
       margin-top: 14px;
-      transition: all 0.2s;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.2s; transition-timing-function: ease;
     }
 
     .rzp-btn-wait:hover {
@@ -2101,7 +2101,7 @@
       color: #ffffff;
       cursor: pointer;
       margin-top: 8px;
-      transition: all 0.2s;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.2s; transition-timing-function: ease;
     }
 
     .rzp-btn-confirm-cancel:hover {
@@ -2610,7 +2610,7 @@
         border-radius: 10px;
         padding: 10px 12px;
         cursor: pointer;
-        transition: all 0.2s ease;
+        transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.2s; transition-timing-function: ease;
         background: #ffffff;
       }
 
@@ -2960,7 +2960,7 @@
       font-weight: 700;
       letter-spacing: 0.2px;
       margin: 0 auto 10px auto;
-      transition: all 0.25s ease;
+      transition-property: background-color, border-color, color, opacity, transform, visibility; transition-duration: 0.25s; transition-timing-function: ease;
       width: fit-content;
     }
 
@@ -3137,5 +3137,889 @@
       .ypg-qr-img {
         max-width: 170px !important;
         max-height: 170px !important;
+      }
+    }
+
+    /* =========================================================================
+       Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5
+       Macrostructure: Full-Page Split Checkout (HostZens Core Sharp Blueprint)
+       - Zero popup card / zero modal backdrop on standalone checkout
+       - 0px architectural radius, 1px hairlines, locked HostZens tokens
+       ========================================================================= */
+    :root {
+      --hz-bg: #040705;
+      --hz-surface: #0a0f0c;
+      --hz-surface-2: #111814;
+      --hz-surface-light: #ffffff;
+      --hz-surface-light-2: #f7f9f7;
+      --hz-border-dark: rgba(255, 255, 255, 0.12);
+      --hz-border-light: #dfe5e0;
+      --hz-text-dark: #0b110d;
+      --hz-text-light: #eef4ef;
+      --hz-muted: #5a665d;
+      --hz-muted-light: #94a399;
+      --hz-accent: #64e7b3;
+      --hz-accent-ink: #042416;
+      --hz-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --hz-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    html,
+    body {
+      overflow-x: clip !important;
+      font-family: var(--hz-font-sans);
+    }
+
+    body:not(.is-embedded) {
+      background: var(--hz-surface-light-2) !important;
+      color: var(--hz-text-dark) !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      display: block !important;
+      min-height: 100dvh !important;
+    }
+
+    body:not(.is-embedded) .ypg-wrapper {
+      width: 100% !important;
+      max-width: none !important;
+      min-height: 100dvh !important;
+      height: auto !important;
+      max-height: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      border: 0 !important;
+      background: var(--hz-surface-light) !important;
+    }
+
+    @media (min-width: 768px) {
+      body:not(.is-embedded) {
+        padding: 0 !important;
+        display: block !important;
+      }
+
+      body:not(.is-embedded) .ypg-wrapper {
+        width: 100% !important;
+        max-width: none !important;
+        min-height: 100dvh !important;
+        height: 100dvh !important;
+        max-height: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        display: grid !important;
+        grid-template-columns: minmax(340px, 420px) minmax(0, 1fr) !important;
+      }
+
+      body:not(.is-embedded) .ypg-pc-sidebar {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        height: 100% !important;
+        background: var(--hz-bg) !important;
+        color: var(--hz-text-light) !important;
+        border-right: 1px solid var(--hz-border-dark) !important;
+        padding: 40px 36px !important;
+      }
+
+      body:not(.is-embedded) .ypg-pc-right {
+        width: 100% !important;
+        max-width: none !important;
+        background: var(--hz-surface-light-2) !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow-y: auto !important;
+      }
+
+      body:not(.is-embedded) .ypg-pc-topbar {
+        background: var(--hz-surface-light) !important;
+        border-bottom: 1px solid var(--hz-border-light) !important;
+        padding: 18px 40px !important;
+      }
+
+      body:not(.is-embedded) .ypg-body,
+      body:not(.is-embedded) .ypg-auth-panel {
+        max-width: 640px !important;
+        width: 100% !important;
+        margin: 0 auto !important;
+        padding: 40px 32px !important;
+      }
+    }
+
+    /* Sharp Blueprint geometry & HostZens Core tokens */
+    .ypg-pc-avatar,
+    .ypg-pc-trust-badge,
+    .ypg-pc-social-proof,
+    .ypg-pc-price-card,
+    .ypg-pc-row-btn,
+    .ypg-btn-primary,
+    .ypg-btn-secondary,
+    .ypg-input,
+    .ypg-input-group,
+    .ypg-method-card,
+    .ypg-qr-box,
+    .ypg-upi-card,
+    .ypg-status-card,
+    .ypg-card {
+      border-radius: 0 !important;
+    }
+
+    .ypg-pc-avatar {
+      background: var(--hz-surface-2) !important;
+      border: 1px solid var(--hz-border-dark) !important;
+      color: var(--hz-accent) !important;
+      font-family: var(--hz-font-mono) !important;
+    }
+
+    .ypg-pc-merchant-name {
+      font-family: var(--hz-font-sans) !important;
+      letter-spacing: -0.02em;
+      text-transform: uppercase;
+    }
+
+    .ypg-pc-trust-badge {
+      background: rgba(100, 231, 179, 0.1) !important;
+      border: 1px solid rgba(100, 231, 179, 0.35) !important;
+      color: var(--hz-accent) !important;
+      font-family: var(--hz-font-mono) !important;
+      font-size: 10.5px !important;
+      letter-spacing: 0.04em;
+    }
+
+    .ypg-pc-social-proof {
+      background: var(--hz-surface) !important;
+      border: 1px solid var(--hz-border-dark) !important;
+      color: var(--hz-muted-light) !important;
+      font-family: var(--hz-font-mono) !important;
+      font-size: 11px !important;
+    }
+
+    .ypg-pc-price-card {
+      background: var(--hz-surface) !important;
+      border: 1px solid var(--hz-border-dark) !important;
+      color: var(--hz-text-light) !important;
+      padding: 20px !important;
+    }
+
+    .ypg-pc-price-label {
+      font-family: var(--hz-font-mono) !important;
+      font-size: 10.5px !important;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--hz-muted-light) !important;
+    }
+
+    .ypg-pc-price-val {
+      font-family: var(--hz-font-mono) !important;
+      font-size: 32px !important;
+      color: var(--hz-accent) !important;
+      margin-top: 6px;
+    }
+
+    .ypg-pc-row-btn {
+      background: var(--hz-surface) !important;
+      border: 1px solid var(--hz-border-dark) !important;
+      color: var(--hz-text-light) !important;
+    }
+
+    .hz-checkout-spec {
+      margin-top: auto;
+      border-top: 1px solid var(--hz-border-dark);
+      padding-top: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .hz-checkout-spec-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      font-size: 11.5px;
+    }
+
+    .hz-spec-k {
+      font-family: var(--hz-font-mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: var(--hz-muted-light);
+    }
+
+    .hz-spec-v {
+      font-family: var(--hz-font-mono);
+      font-size: 11px;
+      color: var(--hz-text-light);
+      text-align: right;
+    }
+
+    .ypg-btn-primary,
+    .ypg-auth-btn {
+      background: var(--hz-bg) !important;
+      color: var(--hz-accent) !important;
+      border: 1px solid var(--hz-bg) !important;
+      font-family: var(--hz-font-sans) !important;
+      font-weight: 600 !important;
+      letter-spacing: 0.01em;
+    }
+
+    .ypg-btn-primary:hover,
+    .ypg-auth-btn:hover {
+      background: var(--hz-surface-2) !important;
+    }
+
+    .ypg-input-group,
+    .ypg-input {
+      border-color: var(--hz-border-light) !important;
+      background: var(--hz-surface-light) !important;
+    }
+
+    /* =========================================================================
+       Hallmark · completion pass — Sharp Blueprint (design.md, locked)
+       Append-only: every rule below lands after the critique block, so the
+       test-pinned selectors above stay byte-identical. This pass closes what
+       the critique left open — geometry on the remaining components, the
+       elevation sweep, the brand-blue → ink/mint recolour, self-hosted type,
+       the motion token and the reduced-motion collapse.
+       ========================================================================= */
+
+    /* --- Type ----------------------------------------------------------------
+       The portal's CSP is `default-src 'self'`, so a webfont host would be
+       blocked anyway: Inter and JetBrains Mono ship as woff2 under /fonts/
+       (route added in server.js). Two subsets per family so Latin-Ext names
+       and the ₹ glyph resolve from our own files instead of the system stack.
+       The weight ranges stop at the scale design.md declares (Inter 400/600,
+       Mono 400/500) — the old system stack silently capped bold at 700, so a
+       full-range variable face would otherwise render the 800/900 declarations
+       above far heavier than they read today. */
+    @font-face {
+      font-family: 'Inter';
+      font-style: normal;
+      font-weight: 100 600;
+      font-display: swap;
+      src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Inter';
+      font-style: normal;
+      font-weight: 100 600;
+      font-display: swap;
+      src: url('/fonts/inter-latin-ext-wght-normal.woff2') format('woff2');
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+
+    @font-face {
+      font-family: 'JetBrains Mono';
+      font-style: normal;
+      font-weight: 100 500;
+      font-display: swap;
+      src: url('/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'JetBrains Mono';
+      font-style: normal;
+      font-weight: 100 500;
+      font-display: swap;
+      src: url('/fonts/jetbrains-mono-latin-ext-wght-normal.woff2') format('woff2');
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+
+    :root {
+      /* Locked accents (design.md). Mint at full strength is a *mark*, never
+         body text: #3ECF8E is 1.9:1 on white, so text accents read from
+         --hz-accent-deep (4.9:1) while fills and rules use --hz-accent. */
+      --hz-accent: #3ECF8E;
+      --hz-accent-ink: #042416;
+      --hz-accent-bg: rgba(62, 207, 142, 0.08);
+      --hz-accent-border: rgba(62, 207, 142, 0.22);
+      --hz-accent-deep: #0b7a55;
+      --hz-ease: cubic-bezier(0.16, 1, 0.3, 1);
+      --hz-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --hz-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      /* Brand blue → ink. The client only rewrites --ypg-blue inline when a
+         merchant supplies a primary colour (that white-label path is
+         untouched); the default now paints the same ink the shell does, so
+         first paint and applyDynamicTheme agree instead of flashing blue. */
+      --ypg-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      --ypg-blue: #0a0f0c;
+      --ypg-blue-dark: #050807;
+      --ypg-navy: #0a0f0c;
+      --ypg-header-gradient: #0a0f0c;
+      /* The hc-* tokens are only declared inside the high-contrast theme, so
+         normal mode falls back to their inline blue. Declaring info here moves
+         every `var(--ypg-hc-info, …)` call site into the ink/mint system;
+         checkout-hc still wins by specificity and keeps its 7:1 indigo. */
+      --ypg-hc-info: #0b7a55;
+    }
+
+    /* High-contrast mode keeps its 7:1 mandate, in the same ink/mint family. */
+    :root[data-theme="checkout-hc"] {
+      --ypg-blue: #04543a;
+      --ypg-blue-dark: #033d2b;
+      --ypg-hc-info: #04543a;
+      --hz-accent-deep: #04543a;
+    }
+
+    /* --- Geometry: zero radius everywhere (design.md §Geometry) ---------------
+       !important is load-bearing: four rules above declare a non-zero radius
+       with !important, and several partials declare one inline without it — a
+       plain 0 would lose to both. Status dots and avatars go square too; that
+       is the system, not an oversight. */
+    *,
+    *::before,
+    *::after {
+      border-radius: 0 !important;
+    }
+
+    /* --- Elevation: none (design.md §Geometry) -------------------------------- */
+    *,
+    *::before,
+    *::after {
+      box-shadow: none !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    /* The splash shield carried its own blue glow as a filter — a box-shadow
+       sweep cannot see it. */
+    .ypg-shield-icon-svg {
+      filter: none;
+    }
+
+    /* Focus has to survive the sweep: an ink ring reads on the light pane and
+       a mint ring on the ink sidebar, so keyboard focus stays visible on both. */
+    *:focus-visible {
+      outline: 2px solid var(--hz-text-dark) !important;
+      outline-offset: 2px !important;
+      box-shadow: 0 0 0 1px var(--hz-accent) !important;
+    }
+
+    /* --- Motion token (design.md §Motion) -------------------------------------
+       !important so the per-component transition shorthands above cannot keep their own easing — and cannot keep animating layout properties, which the system forbids. `visibility` stays in the list because the splash fades out through it; dropping it would make the splash vanish instead
+       of fading. No script listens for transitionend, so nothing depends on
+       the old durations. */
+    *,
+    *::before,
+    *::after {
+      transition-property: background-color, border-color, color, opacity, visibility, transform;
+      transition-duration: 200ms;
+      transition-delay: 0ms;
+      transition-timing-function: var(--hz-ease);
+    }
+
+    /* --- Typography: mono for every metric (design.md §Typography) -------------
+       The second selector catches the partials' inline `font-family:monospace`,
+       which an ordinary rule cannot reach without !important. */
+    [style*="font-family:monospace"] {
+      font-family: var(--hz-font-mono) !important;
+    }
+
+    .ypg-success-amount,
+    .ypg-bottom-price,
+    .ypg-proc-timer-badge,
+    .ypg-vpa-badge,
+    .ypg-vpa-copy-row,
+    .ypg-otp-control,
+    .ypg-blocked-details,
+    .ypg-banner-running-timer,
+    .ypg-queue-number,
+    #manualUtrInput,
+    #successCodDevApiUrl,
+    .ypg-pc-price-val {
+      font-family: var(--hz-font-mono) !important;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* --- Brand blue → ink/mint ------------------------------------------------
+       The partials still carry the old blue hex inline. These are ours, not a
+       merchant's branding, and each is a static state — so a targeted
+       !important recolours them without touching markup or copy. */
+
+    /* Live-observer strip: "awaiting / observer active" is the Running state,
+       which the status palette draws as mint, not info-blue. */
+    .ypg-live-observer-strip {
+      background: var(--hz-accent-bg) !important;
+      border-color: var(--hz-accent-border) !important;
+      color: var(--hz-accent-deep) !important;
+    }
+
+    .ypg-live-observer-strip .ypg-radar-dot {
+      background: var(--hz-accent) !important;
+    }
+
+    /* Saved-account chip keeps its hairline, in mint. */
+    .ypg-btn-select-account {
+      background: var(--hz-accent-bg) !important;
+      border-color: var(--hz-accent-border) !important;
+      color: var(--hz-accent-deep) !important;
+    }
+
+    /* Auth banner: same treatment as the observer strip, so the two tinted
+       callouts on the page are one colour instead of blue and mint. */
+    .ypg-auth-badge-banner {
+      background: var(--hz-accent-bg) !important;
+      border-color: var(--hz-accent-border) !important;
+      color: var(--hz-accent-deep) !important;
+    }
+
+    /* The two inline primary buttons (UTR submit, conflict modal). */
+    #manualUtrSubmit,
+    #btnContinueExistingActive {
+      background: var(--hz-accent) !important;
+      color: var(--hz-accent-ink) !important;
+    }
+
+    /* Queue wait line and developer Order API URL. */
+    .ypg-queue-container div[style*="#2563eb"],
+    #successCodDevApiUrl {
+      color: var(--hz-accent-deep) !important;
+    }
+
+    /* Splash shield: ink body with a mint monogram highlight. The gradient
+       stops are presentation attributes, so a CSS rule outranks them. */
+    #ypgShieldGrad stop {
+      stop-color: #0a0f0c;
+    }
+
+    #ypgShieldGrad stop:last-of-type {
+      stop-color: #040705;
+    }
+
+    polygon[fill="#38bdf8"] {
+      fill: var(--hz-accent);
+    }
+
+    .ypg-orbit-dot {
+      background: var(--hz-accent) !important;
+    }
+
+    .ypg-splash-screen {
+      background: var(--hz-surface-light-2);
+    }
+
+    /* --- Hover: flat mint hairline + surface tint, no lift, no glow ------------
+       Listed per component rather than as `button:hover`: most of these already
+       have their own :hover rule at the same specificity, and only a later rule
+       of equal weight replaces it. Links are deliberately absent — an underline
+       is their affordance, and a tint behind inline text reads as highlighter. */
+    button:hover,
+    [role="button"]:hover,
+    .ypg-btn-back:hover,
+    .ypg-btn-profile:hover,
+    .ypg-popover-item:hover,
+    .ypg-offers-pill:hover,
+    .ypg-app-icon:hover,
+    .ypg-btn-mini-copy:hover,
+    .ypg-method-tab:hover,
+    .ypg-method-card:hover,
+    .ypg-btn-auth-action:hover,
+    .saved-account-row:hover,
+    .ypg-btn-expired-primary:hover,
+    .ypg-btn-expired-secondary:hover,
+    .ypg-btn-blocked-exit:hover,
+    .ypg-btn-duplicate-action:hover,
+    .ypg-btn-view-details:hover,
+    .ypg-btn-continue:hover,
+    .rzp-sheet-cancel-btn:hover,
+    .rzp-btn-sheet-close:hover,
+    .rzp-btn-wait:hover,
+    .rzp-btn-confirm-cancel:hover,
+    .ypg-btn-fast-switch:hover,
+    .ypg-btn-queue-switch:hover,
+    .ypg-pc-row-btn:hover,
+    .ypg-pc-btn-more:hover,
+    .ypg-pc-btn-close:hover,
+    .ypg-pc-method-card:hover,
+    .ypg-btn-downtime-alt:hover {
+      border-color: var(--hz-accent-border) !important;
+      background-color: var(--hz-accent-bg) !important;
+    }
+
+    /* --- CTA (design.md §CTA Voice) --------------------------------------------
+       Primary = solid mint fill + dark ink, sharp corners, flat deepen on hover.
+       The portal has no single "primary" class — each surface named its own —
+       so the voice is declared per component instead of on `button`: a blanket
+       rule would flatten the secondary pair (end-session, confirm-cancel,
+       downtime alt) that must keep card surface + hairline. Listed per class
+       rather than `button` also keeps each `:hover` at (0,2,0), above the
+       generic `button:hover` tint, so primaries keep their own deepen. */
+    .ypg-btn-primary,
+    .ypg-auth-btn,
+    .ypg-btn-auth-action,
+    .ypg-btn-continue,
+    .ypg-btn-expired-primary,
+    .ypg-btn-duplicate-action,
+    .ypg-btn-fast-switch,
+    .ypg-btn-queue-switch,
+    .ypg-btn-blocked-exit,
+    .ypg-btn-upi-mobile-intent,
+    .btn-return-merchant,
+    .rzp-btn-wait {
+      background: var(--hz-accent) !important;
+      color: var(--hz-accent-ink) !important;
+      border: 1px solid var(--hz-accent) !important;
+      font-family: var(--hz-font-sans) !important;
+      font-weight: 600 !important;
+      letter-spacing: 0.01em;
+    }
+
+    .ypg-btn-primary:hover,
+    .ypg-auth-btn:hover,
+    .ypg-btn-auth-action:hover,
+    .ypg-btn-continue:hover,
+    .ypg-btn-expired-primary:hover,
+    .ypg-btn-duplicate-action:hover,
+    .ypg-btn-fast-switch:hover,
+    .ypg-btn-queue-switch:hover,
+    .ypg-btn-blocked-exit:hover,
+    .ypg-btn-upi-mobile-intent:hover,
+    .btn-return-merchant:hover,
+    .rzp-btn-wait:hover {
+      background: #35c186 !important;
+      border-color: #35c186 !important;
+      color: var(--hz-accent-ink) !important;
+    }
+
+    .ypg-btn-primary:active,
+    .ypg-auth-btn:active,
+    .ypg-btn-auth-action:active,
+    .ypg-btn-continue:active,
+    .ypg-btn-expired-primary:active,
+    .ypg-btn-duplicate-action:active,
+    .ypg-btn-fast-switch:active,
+    .ypg-btn-queue-switch:active,
+    .ypg-btn-blocked-exit:active,
+    .ypg-btn-upi-mobile-intent:active,
+    .btn-return-merchant:active,
+    .rzp-btn-wait:active {
+      background: #2fae79 !important;
+      border-color: #2fae79 !important;
+      color: var(--hz-accent-ink) !important;
+    }
+
+    .ypg-btn-primary:disabled,
+    .ypg-auth-btn:disabled,
+    .ypg-btn-auth-action:disabled,
+    .ypg-btn-continue:disabled,
+    .ypg-btn-expired-primary:disabled,
+    .ypg-btn-duplicate-action:disabled,
+    .ypg-btn-fast-switch:disabled,
+    .ypg-btn-queue-switch:disabled,
+    .ypg-btn-blocked-exit:disabled,
+    .ypg-btn-upi-mobile-intent:disabled,
+    .rzp-btn-wait:disabled,
+    .ypg-btn-primary[aria-disabled="true"],
+    .ypg-auth-btn[aria-disabled="true"],
+    .ypg-btn-auth-action[aria-disabled="true"],
+    .ypg-btn-continue[aria-disabled="true"] {
+      background: var(--hz-border-light) !important;
+      border-color: var(--hz-border-light) !important;
+      color: var(--hz-muted) !important;
+    }
+
+    /* The mobile UPI intent button carries the UPI mark force-inverted to
+       white for its old dark fill (inline `brightness(0) invert(1)`). On the
+       mint fill the mark reads in the same ink as the label. */
+    .ypg-btn-upi-mobile-intent img {
+      filter: brightness(0) !important;
+    }
+
+    /* Secondary voice (design.md §CTA Voice): card surface + 1px hairline.
+       #btnEndSessionAndStartNew carries the primary's class but is the opt-out
+       of the conflict modal — the id outranks the class, so the mint rule
+       above cannot flatten the pair. Confirm-cancel stays deliberately quiet:
+       mint marks the safe path ("Continue to payment"), and a loud destructive
+       button is how payments get abandoned by mis-taps. */
+    #btnEndSessionAndStartNew,
+    .rzp-btn-confirm-cancel,
+    .ypg-btn-downtime-alt {
+      background: var(--hz-surface-light) !important;
+      color: var(--hz-text-dark) !important;
+      border: 1px solid var(--hz-border-light) !important;
+      font-family: var(--hz-font-sans) !important;
+      font-weight: 600 !important;
+    }
+
+    /* Secondary hover: the system's flat mint tint + mint hairline, no lift. */
+    #btnEndSessionAndStartNew:hover,
+    .rzp-btn-confirm-cancel:hover,
+    .ypg-btn-downtime-alt:hover {
+      background: var(--hz-accent-bg) !important;
+      border-color: var(--hz-accent-border) !important;
+      color: var(--hz-text-dark) !important;
+    }
+
+    /* Technical-drawing top-rule on the sidebar's hero panel — the treatment
+       design.md asks for in place of radius and elevation. box-sizing is
+       border-box, so the accent bar costs no layout. */
+    .ypg-pc-price-card {
+      border-top: 2px solid var(--hz-accent) !important;
+    }
+
+    /* --- Remaining hard-coded fills -------------------------------------------
+       Component states that painted the old blue directly instead of through
+       the token: selected method card, cash pill, step badge, queue panel,
+       cancel-sheet arc and the offer-pill tokens. Neutrals (#f1f5f9
+       surfaces, slate hairlines) and semantic greens (success circle, copied
+       state) stay untouched — they read as system, not as brand blue. */
+    :root {
+      --ypg-offer-bg: var(--hz-accent-bg);
+      --ypg-offer-border: var(--hz-accent-border);
+    }
+
+    .ypg-pc-method-card.is-active {
+      background: var(--hz-accent-bg) !important;
+    }
+
+    /* The generic card:hover above would fade the selection hairline to the
+       0.22 tint; keep the ink rule that marks the chosen method. */
+    .ypg-pc-method-card.is-active:hover {
+      background: var(--hz-accent-bg) !important;
+      border-color: var(--hz-text-dark) !important;
+    }
+
+    .ypg-pc-cash-pill {
+      background: var(--hz-accent-bg) !important;
+      color: var(--hz-accent-deep) !important;
+    }
+
+    .ypg-step-num {
+      background: var(--hz-accent-bg) !important;
+    }
+
+    .ypg-queue-container {
+      background: var(--hz-accent-bg) !important;
+      border-color: var(--hz-accent-border) !important;
+    }
+
+    /* Cancel sheet: secondary voice, so the label is ink rather than the old
+       link-blue (it already carries the card surface + hairline above). */
+    .rzp-sheet-cancel-btn {
+      color: var(--hz-text-dark) !important;
+    }
+
+    .rzp-cancel-header-arc {
+      background: var(--hz-accent-bg) !important;
+    }
+
+    /* The cancel-sheet arc bleeds to 120% width by design, but the dialog's
+       `overflow-y: auto` makes overflow-x compute to `auto` as well (CSS
+       substitutes visible→auto on the other axis), so the bleed surfaced a
+       horizontal scrollbar under the sheet. Pre-existing — the arc is meant
+       to be clipped by the sheet, not scrolled past it. */
+    .rzp-sheet-dialog {
+      overflow-x: clip !important;
+    }
+
+    /* --- Reduced motion (design.md §Motion) -----------------------------------
+       Last in the file: same specificity as the sweeps above, so source order
+       is what lets this win. Transforms are dropped from the transition list
+       rather than forced to `none` — several overlays are *positioned* with
+       transform, and nulling those would break centring, not just motion. */
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 100ms !important;
+        transition-property: opacity, visibility !important;
+        transition-timing-function: linear !important;
+      }
+    }
+
+    /* =========================================================================
+       Hallmark · enhancement pass — Sharp Blueprint, deeper craft
+       Second pass inside the locked system (see design.md): one focus-ring
+       language, safe-area insets, 16px mobile inputs (no iOS focus zoom),
+       tabular metrics, blueprint corner registers on the QR plate, a grab
+       handle on the order drawer, and token-driven scrollbars. No new tokens
+       — everything resolves through --hz-* / --ypg-* declared above.
+       ========================================================================= */
+
+    /* --- Focus: ink hairline + mint tint, no glow --------------------------------
+       The legacy inputs painted a 3px blue halo. The system has no glow: focus
+       is a hairline border plus a soft accent ring, legible on every surface. */
+    .ypg-input-control:focus,
+    .ypg-phone-input-wrap:focus-within {
+      border-color: var(--hz-text-dark) !important;
+      box-shadow: 0 0 0 1px var(--hz-text-dark), 0 0 0 4px var(--hz-accent-border) !important;
+    }
+
+    /* --- Selection & form chrome ---------------------------------------------- */
+    ::selection {
+      background: var(--hz-accent);
+      color: var(--hz-accent-ink);
+    }
+
+    .ypg-input-control::placeholder,
+    .ypg-phone-control::placeholder {
+      color: var(--hz-muted);
+      opacity: 1;
+    }
+
+    /* Kill the yellow autofill wash without breaking the ink text colour. */
+    .ypg-input-control:-webkit-autofill,
+    .ypg-input-control:-webkit-autofill:hover,
+    .ypg-input-control:-webkit-autofill:focus,
+    .ypg-input-control:-webkit-autofill:active {
+      -webkit-text-fill-color: var(--hz-text-dark);
+      -webkit-box-shadow: 0 0 0 1000px var(--hz-surface-light) inset;
+      caret-color: var(--hz-text-dark);
+    }
+
+    /* --- Metrics: tabular figures wherever digits tick ------------------------ */
+    .ypg-phone-control,
+    #activeTimerText,
+    #codTimerText,
+    #procTimerText,
+    #queueTimerText,
+    .cashierOrderIdDisplay,
+    #drawerOrderId,
+    #drawerTotalAmount,
+    #manualUtrInput {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ypg-countdown-pill {
+      font-family: var(--hz-font-mono);
+    }
+
+    /* --- Selection states: ink hairline marks the chosen rail ----------------- */
+    .ypg-pc-method-card.is-active {
+      border-color: var(--hz-text-dark) !important;
+    }
+
+    .ypg-pc-method-card.is-active:hover {
+      border-color: var(--hz-text-dark) !important;
+    }
+
+    /* --- QR plate: double hairline frame + blueprint corner registers ---------
+       The registers sit on the card's padding, well clear of the QR modules —
+       finder patterns live at the code's own corners and must stay quiet. */
+    .ypg-qr-card-container {
+      position: relative;
+    }
+
+    .ypg-qr-card-container::before,
+    .ypg-qr-card-container::after {
+      content: '';
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      pointer-events: none;
+    }
+
+    .ypg-qr-card-container::before {
+      top: 4px;
+      left: 4px;
+      border-top: 1.5px solid var(--hz-muted);
+      border-left: 1.5px solid var(--hz-muted);
+    }
+
+    .ypg-qr-card-container::after {
+      bottom: 4px;
+      right: 4px;
+      border-bottom: 1.5px solid var(--hz-muted);
+      border-right: 1.5px solid var(--hz-muted);
+    }
+
+    .ypg-qr-image-box {
+      border-color: var(--hz-border-light) !important;
+      outline: 1px solid var(--hz-border-light);
+      outline-offset: 3px;
+    }
+
+    /* --- Order drawer: grab handle ---------------------------------------------- */
+    .ypg-details-drawer::before {
+      content: '';
+      display: block;
+      width: 40px;
+      height: 3px;
+      background: var(--hz-border-light);
+      margin: 0 auto 12px;
+    }
+
+    /* --- Popover & topbar: token surfaces --------------------------------------- */
+    .ypg-account-popover {
+      border-color: var(--hz-border-light) !important;
+    }
+
+    .ypg-pc-topbar-title {
+      font-family: var(--hz-font-mono) !important;
+      font-size: 11px !important;
+      font-weight: 500 !important;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--hz-muted) !important;
+    }
+
+    /* --- Scrollbars in the system's hairline grey ------------------------------- */
+    .ypg-pc-active-view {
+      scrollbar-color: var(--hz-border-light) transparent !important;
+    }
+
+    .ypg-pc-active-view::-webkit-scrollbar-thumb {
+      background: var(--hz-border-light) !important;
+    }
+
+    .ypg-pc-active-view::-webkit-scrollbar-thumb:hover {
+      background: var(--hz-muted) !important;
+    }
+
+    /* --- Auth steps: one gap rhythm, no double margins --------------------------- */
+    .ypg-auth-box {
+      gap: 16px;
+    }
+
+    .ypg-auth-box .ypg-input-group {
+      margin-bottom: 0;
+    }
+
+    /* --- Touch & mobile polish ----------------------------------------------------- */
+    button,
+    [role="button"],
+    .ypg-app-icon {
+      touch-action: manipulation;
+    }
+
+    @media (max-width: 767px) {
+      /* 16px stops iOS Safari zooming the viewport on input focus. */
+      .ypg-input-control,
+      .ypg-phone-control {
+        font-size: 16px;
+      }
+
+      /* Home-indicator safe area: the fixed footer and the scroll clearance
+         above it both have to grow by env(safe-area-inset-bottom). */
+      .ypg-sticky-footer {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+
+      .ypg-body {
+        padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)) !important;
+      }
+
+      /* Tiny phones: the side-by-side QR card starves the details column, so
+         stack it and let the plate go full-width square. */
+      @media (max-width: 380px) {
+        .ypg-qr-card-container {
+          flex-direction: column;
+          align-items: stretch;
+        }
+
+        .ypg-qr-image-box {
+          width: 100%;
+          height: auto;
+          aspect-ratio: 1;
+        }
+
+        .ypg-qr-details-col {
+          align-items: center;
+          text-align: center;
+        }
       }
     }

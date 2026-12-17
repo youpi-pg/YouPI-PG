@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>{{MERCHANT_NAME}} · {{APP_NAME}} Checkout</title>
-  <link rel="stylesheet" href="/css/checkout.css">
+  <link rel="stylesheet" href="/css/checkout.css?v=hz8">
 </head>
 
 <body>
@@ -428,7 +428,7 @@
             html += `
               <div class="saved-account-row ${isActive ? 'active' : ''}" onclick="handleSelectSavedAccount('${acc.id}', event)">
                 <div style="display:flex; align-items:center; gap:8px;">
-                  <div style="width:28px; height:28px; border-radius:50%; background:#e0f2fe; color:var(--ypg-hc-info, #0369a1); font-weight:800; font-size:12px; display:flex; align-items:center; justify-content:center;">${initial}</div>
+                  <div style="width:28px; height:28px; border-radius:50%; background:var(--hz-accent-bg); color:var(--ypg-hc-info, #0369a1); font-weight:800; font-size:12px; display:flex; align-items:center; justify-content:center;">${initial}</div>
                   <div>
                     <div style="font-size:13px; font-weight:700;">${escapeHtml(acc.name)}</div>
                     <div style="font-size:11px; color:var(--ypg-text-muted);">${escapeHtml(acc.email || '')} ${acc.mobileNumber ? '&bull; ' + escapeHtml(acc.mobileNumber) : ''}</div>
@@ -1520,7 +1520,10 @@
     }
 
     function adjustHexColor(col, amt) {
-      if (!col) return '#0957cb';
+      // Defensive fallback only — both call sites pass a resolved colour.
+      // Kept in the ink family so an unexpected empty value cannot reintroduce
+      // the old brand blue.
+      if (!col) return '#0a0f0c';
       try {
         let usePound = false;
         if (col[0] === '#') {
@@ -1588,7 +1591,9 @@
     function applyDynamicTheme(branding) {
       if (!branding) return;
       lastBranding = branding;
-      let primary = branding.primaryColor || '#0b63e5';
+      // Sharp Blueprint: the default checkout surface is ink, not brand blue.
+      // A merchant-supplied primaryColor still wins and colours the header.
+      let primary = branding.primaryColor || '#0a0f0c';
       if (isHighContrast()) primary = darkenToContrast(primary, 7);
       const darkPrimary = adjustHexColor(primary, -25);
       const root = document.documentElement;
@@ -1659,8 +1664,10 @@
       if (manualUtrButton && data.method === 'MANUAL_UPI') manualUtrButton.style.display = 'none';
       if (methodSelector && data.method === 'MANUAL_UPI') methodSelector.style.display = 'none';
       const b = data.branding || {};
-      const appName = b.appName || 'YouPI PG';
-      const merchantName = data.merchantName || 'Merchant Checkout';
+      // Fall back to the server-rendered white-label defaults instead of hardcoded
+      // placeholders, so a minimal/demo state keeps the branding it rendered with.
+      const appName = b.appName || '{{APP_NAME}}';
+      const merchantName = data.merchantName || '{{MERCHANT_NAME}}';
 
       // 1. Dynamic Title
       document.title = `${merchantName} · ${appName} Checkout`;
@@ -1758,7 +1765,7 @@
         } else {
           pcSocialWrap.style.display = 'flex';
           if (pcSocialProof) {
-            pcSocialProof.textContent = b.subbannerText || b.sidebarNotice || `500+ orders last month from ${data.merchantName || 'Merchant'}`;
+            pcSocialProof.textContent = b.subbannerText || b.sidebarNotice || 'Direct UPI settlement · 0% gateway fee';
           }
         }
       }
@@ -1902,7 +1909,7 @@
         if (splashDefaultShield) splashDefaultShield.style.display = 'none';
       }
       if (splashSecuredText) {
-        splashSecuredText.textContent = b.hidePoweredBy ? (b.appName || '256-Bit Bank Encryption') : (b.appName || 'YouPI PG');
+        splashSecuredText.textContent = b.hidePoweredBy ? (b.appName || '256-Bit Bank Encryption') : (b.appName || '{{APP_NAME}}');
       }
 
       // 12. Legal Disclaimer Strip
@@ -2532,7 +2539,7 @@
     }
 
     // --- RAZORPAY AUTHENTIC "PROCESSING YOUR PAYMENT" MODAL SHEET ---
-    function openProcessingModal(title = 'Processing your payment', subtitle = 'This will only take a few seconds.') {
+    function openProcessingModal(title = 'Processing your payment', subtitle = 'Processing payment securely with {{APP_NAME}}. This will only take a few seconds.') {
       const modal = document.getElementById('rzpProcessingModal');
       const tEl = document.getElementById('rzpProcessingTitle');
       const sEl = document.getElementById('rzpProcessingSubtitle');
@@ -2640,7 +2647,7 @@
 
     // --- MANUAL PAYMENT DONE VERIFICATION ---
     async function submitPaymentDone() {
-      openProcessingModal('Processing your payment', 'This will only take a few seconds.');
+      openProcessingModal('Processing your payment');
       emitTriggerHook('PAYMENT_DONE_CLICKED');
 
       try {
@@ -2965,9 +2972,17 @@
       if (popoverPc) { popoverPc.setAttribute('hidden', ''); popoverPc.hidden = true; popoverPc.style.display = 'none'; }
 
       const branding = state?.branding || {};
+      const emailBox = document.getElementById('helpModalEmailsContainer');
+      const phoneBox = document.getElementById('helpModalMobilesContainer');
+      // Merchant-supplied contacts win; otherwise the server-rendered gateway
+      // defaults (data attrs) keep the help modal usable with a real contact.
+      const defaultEmails = emailBox?.dataset.supportEmails ? emailBox.dataset.supportEmails.split(', ') : [];
+      const defaultPhones = phoneBox?.dataset.supportMobiles ? phoneBox.dataset.supportMobiles.split(', ') : [];
       renderSupportInfo({
-        supportEmails: branding.supportEmails || (branding.supportEmail ? [branding.supportEmail] : []),
-        supportMobiles: branding.supportMobiles || (branding.supportMobile ? [branding.supportMobile] : [])
+        supportEmails: (branding.supportEmails && branding.supportEmails.length) ? branding.supportEmails
+          : (branding.supportEmail ? [branding.supportEmail] : defaultEmails),
+        supportMobiles: (branding.supportMobiles && branding.supportMobiles.length) ? branding.supportMobiles
+          : (branding.supportMobile ? [branding.supportMobile] : defaultPhones)
       });
     }
 
